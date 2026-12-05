@@ -1,0 +1,28 @@
+# Generated installer configs & secrets (keep config/example.conf tracked)
+gentoo-install.conf
+*.local.conf
+secrets.env
+*.env
+
+# Install logs & checkpoint state
+*.log
+*.state
+
+# Downloaded Stage3 archives, ISOs, and QEMU test VM disks
+*.iso
+*.qcow2
+*.img
+*.raw
+stage3-*.tar.xz
+*.DIGESTS
+*.asc
+
+# Editor & OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
