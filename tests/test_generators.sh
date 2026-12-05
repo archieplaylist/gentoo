@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# tests/test_generators.sh - Unit tests for Stage3 URLs, make.conf, fstab, cmdline, and part_path
+
+printf '\n==> Running test_generators.sh\n'
+
+# shellcheck source=lib/common.sh
+source "${REPO_DIR}/lib/common.sh"
+# shellcheck source=lib/detect.sh
+source "${REPO_DIR}/lib/detect.sh"
+# shellcheck source=lib/validate.sh
+source "${REPO_DIR}/lib/validate.sh"
+# shellcheck source=steps/02_disk.sh
+source "${REPO_DIR}/steps/02_disk.sh"
+# shellcheck source=steps/03_stage3.sh
+source "${REPO_DIR}/steps/03_stage3.sh"
+# shellcheck source=steps/04_portage_prep.sh
+source "${REPO_DIR}/steps/04_portage_prep.sh"
+# shellcheck source=steps/08_bootloader.sh
+source "${REPO_DIR}/steps/08_bootloader.sh"
+
+# 1. Partition path naming
+assert_eq "/dev/sda1" "$(part_path /dev/sda 1)" "part_path SATA disk"
+assert_eq "/dev/nvme0n1p1" "$(part_path /dev/nvme0n1 1)" "part_path NVMe disk"
+assert_eq "/dev/mmcblk0p2" "$(part_path /dev/mmcblk0 2)" "part_path MMC disk"
+
+# 2. Stage3 slug resolution across the matrix
+assert_eq "openrc" "$(resolve_stage3_slug openrc glibc minimal)" "slug openrc/glibc/minimal"
+assert_eq "systemd" "$(resolve_stage3_slug systemd glibc minimal)" "slug systemd/glibc/minimal"
+assert_eq "desktop-systemd" "$(resolve_stage3_slug systemd glibc desktop)" "slug systemd/glibc/desktop"
+assert_eq "desktop-openrc" "$(resolve_stage3_slug openrc glibc desktop)" "slug openrc/glibc/desktop"
+assert_eq "hardened-openrc" "$(resolve_stage3_slug openrc glibc hardened)" "slug openrc/glibc/hardened"
+assert_eq "hardened-nomultilib-openrc" "$(resolve_stage3_slug openrc glibc hardened-nomultilib)" "slug openrc/glibc/hardened-nomultilib"
+assert_eq "musl" "$(resolve_stage3_slug openrc musl minimal)" "slug openrc/musl/minimal"
+assert_eq "musl-hardened" "$(resolve_stage3_slug openrc musl hardened)" "slug openrc/musl/hardened"
+
+# 3. Parse latest-stage3-*.txt
+sample_txt="$(cat <<'EOF'
+# Comment header
+20261201T164802Z/stage3-amd64-desktop-systemd-20261201T164802Z.tar.xz 412345678
+EOF
+)"
+assert_eq "20261201T164802Z/stage3-amd64-desktop-systemd-20261201T164802Z.tar.xz" \
+    "$(parse_stage3_relpath "${sample_txt}")" \
+    "parse_stage3_relpath extracts tarball path"
+
+# 4. make.conf generator
+load_config_file "${REPO_DIR}/config/example.conf"
+MOCK_CPU_CORES=8
+MOCK_RAM_GIB=16
+MOCK_GPU_DRIVER="amdgpu"
+mc_out="$(generate_make_conf)"
+assert_contains "${mc_out}" 'MAKEOPTS="-j8"' "make.conf MAKEOPTS uses cores/RAM recommendation"
+assert_contains "${mc_out}" 'VIDEO_CARDS="amdgpu radeonsi"' "make.conf VIDEO_CARDS mapped"
+assert_contains "${mc_out}" 'FEATURES="getbinpkg binpkg-request-signature"' "make.conf enables binhost"
+assert_contains "${mc_out}" 'GRUB_PLATFORMS="efi-64"' "make.conf enables GRUB efi-64"
+
+# 5. fstab generator (Btrfs + zram)
+FILESYSTEM="btrfs"
+SWAP_TYPE="zram"
+fstab_btrfs="$(generate_fstab "EFI-111" "ROOT-222" "")"
+assert_contains "${fstab_btrfs}" "UUID=EFI-111" "btrfs fstab contains EFI UUID"
+assert_contains "${fstab_btrfs}" "subvol=@home" "btrfs fstab contains @home subvolume"
+assert_contains "${fstab_btrfs}" "subvol=@snapshots" "btrfs fstab contains @snapshots subvolume"
+
+# 6. fstab generator (ext4 + swap partition)
+FILESYSTEM="ext4"
+SWAP_TYPE="partition"
+fstab_ext4="$(generate_fstab "EFI-111" "ROOT-222" "SWAP-333")"
+assert_contains "${fstab_ext4}" "ext4" "ext4 fstab contains ext4 root"
+assert_contains "${fstab_ext4}" "UUID=SWAP-333" "ext4 fstab contains swap UUID"
+
+# 7. Kernel cmdline generator (LUKS2 + Btrfs vs Plain ext4)
+ENCRYPT_ROOT="yes"
+FILESYSTEM="btrfs"
+cmd_luks="$(generate_kernel_cmdline "ROOT-222" "LUKS-999")"
+assert_eq "rd.luks.uuid=LUKS-999 root=/dev/mapper/cryptroot rootflags=subvol=@ rw quiet" "${cmd_luks}" "cmdline LUKS2 + Btrfs"
+
+ENCRYPT_ROOT="no"
+FILESYSTEM="ext4"
+cmd_plain="$(generate_kernel_cmdline "ROOT-222" "")"
+assert_eq "root=UUID=ROOT-222 rw quiet" "${cmd_plain}" "cmdline plain ext4"

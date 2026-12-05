@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# tests/test_validate.sh - Unit tests for config parsing and Gentoo compatibility matrix
+
+printf '\n==> Running test_validate.sh\n'
+
+# shellcheck source=lib/common.sh
+source "${REPO_DIR}/lib/common.sh"
+# shellcheck source=lib/detect.sh
+source "${REPO_DIR}/lib/detect.sh"
+# shellcheck source=lib/validate.sh
+source "${REPO_DIR}/lib/validate.sh"
+
+LOG_FILE=""
+MOCK_GPU_DRIVER="amdgpu"
+
+# 1. Example config loads and validates cleanly
+assert_ok "load config/example.conf" load_config_file "${REPO_DIR}/config/example.conf"
+assert_ok "validate config/example.conf" validate_config
+assert_eq "0" "${#VALIDATION_ERRORS[@]}" "example.conf has 0 validation errors"
+
+# 2. musl + systemd must be rejected
+load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="musl"
+INIT_SYSTEM="systemd"
+STAGE3_VARIANT="minimal"
+DESKTOP_ENV="none"
+BOOTLOADER="grub"
+assert_fail "reject musl + systemd" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "LIBC=musl requires INIT_SYSTEM=openrc" "musl+systemd error message"
+
+# 3. musl + openrc + minimal is valid, with binhost warning
+load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="musl"
+INIT_SYSTEM="openrc"
+STAGE3_VARIANT="minimal"
+DESKTOP_ENV="none"
+BOOTLOADER="grub"
+USE_BINHOST="yes"
+KERNEL_TYPE="gentoo-kernel"
+assert_ok "accept musl + openrc + minimal" validate_config
+assert_contains "${VALIDATION_WARNINGS[*]}" "Official Gentoo binhost is not available" "musl binhost warning"
+
+# 4. GNOME + OpenRC must be rejected
+load_config_file "${REPO_DIR}/config/example.conf"
+INIT_SYSTEM="openrc"
+DESKTOP_ENV="gnome"
+BOOTLOADER="grub"
+assert_fail "reject gnome + openrc" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "DESKTOP_ENV=gnome requires INIT_SYSTEM=systemd" "gnome+openrc error message"
+
+# 5. systemd-boot + OpenRC must be rejected
+load_config_file "${REPO_DIR}/config/example.conf"
+INIT_SYSTEM="openrc"
+DESKTOP_ENV="xfce"
+BOOTLOADER="systemd-boot"
+assert_fail "reject systemd-boot + openrc" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "BOOTLOADER=systemd-boot requires INIT_SYSTEM=systemd" "systemd-boot+openrc error"
+
+# 6. nvidia + musl must be rejected
+load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="musl"
+INIT_SYSTEM="openrc"
+STAGE3_VARIANT="minimal"
+DESKTOP_ENV="sway"
+BOOTLOADER="grub"
+GPU_DRIVER="nvidia"
+assert_fail "reject nvidia + musl" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "GPU_DRIVER=nvidia (proprietary) is not supported on LIBC=musl" "nvidia+musl error"
+
+# 7. hardened + systemd must be rejected
+load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="glibc"
+INIT_SYSTEM="systemd"
+STAGE3_VARIANT="hardened"
+DESKTOP_ENV="none"
+assert_fail "reject hardened + systemd" validate_config
+
+# 8. Unknown config key rejected by safe parser
+tmp_bad_conf="$(mktemp)"
+printf 'TARGET_DISK="/dev/sda"\nEVIL_KEY="$(whoami)"\n' > "${tmp_bad_conf}"
+assert_fail "reject unknown config key" load_config_file "${tmp_bad_conf}"
+rm -f "${tmp_bad_conf}"
