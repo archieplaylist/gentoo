@@ -304,6 +304,14 @@ def _atom_rule_matches(rule_atom: str, pkg_atom: str) -> bool:
     return False
 
 
+def _is_exact_package_rule(rule_atom: str, pkg_atom: str) -> bool:
+    """Return True if rule_atom targets `pkg_atom` specifically (excluding */* and cat/*)."""
+    cleaned = rule_atom.strip()
+    if cleaned in ("*/*", "*") or cleaned.endswith("/*"):
+        return False
+    return _atom_rule_matches(cleaned, pkg_atom)
+
+
 def _expand_license_token(token: str, group_map: dict[str, set[str]]) -> set[str]:
     """Recursively expand a license or @GROUP token into individual license names."""
     if not token.startswith("@"):
@@ -708,6 +716,43 @@ class PortageBackend:
             pkg.atom, pkg.license, global_tokens, pkg_rules, group_map
         )
         return accepted, missing
+
+    def find_package_license_rules(self, atom: str) -> list[PortageRule]:
+        """Return per-package rules in package.license targeting `atom` (excluding wildcards)."""
+        return [
+            r
+            for r in self.list_rules("package.license")
+            if _is_exact_package_rule(r.atom, atom)
+        ]
+
+    def accept_package_license(self, pkg: PackageInfo) -> tuple[Path, str]:
+        """Accept missing license(s) for `pkg` in /etc/portage/package.license/gpkg."""
+        accepted, missing = self.check_license_status(pkg)
+        new_tokens = missing if (accepted is False and missing) else (extract_license_tokens(pkg.license) or ["*"])
+
+        # Preserve any existing tokens already in gpkg's rule for this atom
+        existing_tokens: list[str] = []
+        target = self.resolve_config_target("package.license")
+        for r in self.find_package_license_rules(pkg.atom):
+            if r.source_file == str(target):
+                existing_tokens.extend(r.value.split())
+
+        merged: list[str] = []
+        for tok in (*existing_tokens, *new_tokens):
+            if tok not in merged:
+                merged.append(tok)
+        value = " ".join(merged)
+        saved_path = self.save_rule("package.license", pkg.atom, value)
+        return saved_path, value
+
+    def remove_package_license(self, atom: str) -> list[Path]:
+        """Remove all per-package license rules for `atom` from package.license."""
+        modified: list[Path] = []
+        for rule in self.find_package_license_rules(atom):
+            path = self.delete_rule("package.license", rule.atom, rule.source_file)
+            if path not in modified:
+                modified.append(path)
+        return modified
 
     def list_installed(self, world_only: bool = True) -> list[PackageInfo]:
         """List installed packages by scanning /var/db/pkg (no root required)."""

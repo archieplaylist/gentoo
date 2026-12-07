@@ -204,6 +204,35 @@ Searching...
             self.assertEqual(results[0].license, "MIT MS-vscode-EULA")
             self.assertTrue(results[0].in_world)
 
+    def test_one_click_accept_and_remove_package_license(self) -> None:
+        backend = MockPortageBackend()
+        chrome = next(p for p in backend.search("chrome") if p.atom == "www-client/google-chrome")
+
+        # Initially not accepted
+        ok, missing = backend.check_license_status(chrome)
+        self.assertFalse(ok)
+        self.assertEqual(missing, ["google-chrome"])
+        self.assertEqual(backend.find_package_license_rules(chrome.atom), [])
+
+        # One-click accept
+        _path, val = backend.accept_package_license(chrome)
+        self.assertEqual(val, "google-chrome")
+        ok2, missing2 = backend.check_license_status(chrome)
+        self.assertTrue(ok2)
+        self.assertEqual(missing2, [])
+        self.assertEqual(len(backend.find_package_license_rules(chrome.atom)), 1)
+
+        # One-click remove
+        removed = backend.remove_package_license(chrome.atom)
+        self.assertEqual(len(removed), 1)
+        ok3, missing3 = backend.check_license_status(chrome)
+        self.assertFalse(ok3)
+        self.assertEqual(missing3, ["google-chrome"])
+
+        # Global wildcard rule must not be treated as a per-package rule
+        backend.save_rule("package.license", "*/*", "@EULA")
+        self.assertEqual(backend.find_package_license_rules(chrome.atom), [])
+
 
 class TestPortageRulesAndVdb(unittest.TestCase):
     def test_upsert_and_remove_portage_rule_text(self) -> None:

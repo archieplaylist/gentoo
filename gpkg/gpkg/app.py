@@ -354,10 +354,10 @@ class GpkgApp(App[None]):
             "#btn-search-reinstall",
             "#btn-search-use",
             "#btn-search-kw",
-            "#btn-search-lic",
         )
         for b in btns:
             self.query_one(b, Button).disabled = pkg is None
+        self._configure_license_button("#btn-search-lic", pkg)
         if pkg is None:
             detail.update("Select a package to view details.")
             return
@@ -417,9 +417,9 @@ class GpkgApp(App[None]):
             "#btn-inst-reinstall",
             "#btn-inst-use",
             "#btn-inst-kw",
-            "#btn-inst-lic",
         ):
             self.query_one(b, Button).disabled = pkg is None
+        self._configure_license_button("#btn-inst-lic", pkg)
         if pkg is None:
             detail.update("Select an installed package.")
             return
@@ -439,6 +439,53 @@ class GpkgApp(App[None]):
         detail.update("\n".join(lines))
 
     # --- USE & Keywords Tab ---
+
+    def _configure_license_button(self, button_id: str, pkg: PackageInfo | None) -> None:
+        btn = self.query_one(button_id, Button)
+        if pkg is None:
+            btn.label = "Accept License"
+            btn.variant = "default"
+            btn.disabled = True
+            return
+
+        accepted, _missing = self.backend.check_license_status(pkg)
+        pkg_rules = self.backend.find_package_license_rules(pkg.atom)
+        if accepted is False:
+            btn.label = "Accept License"
+            btn.variant = "success"
+            btn.disabled = False
+        elif pkg_rules:
+            btn.label = "Remove License Rule"
+            btn.variant = "error"
+            btn.disabled = False
+        elif accepted is True:
+            btn.label = "License Accepted (global)"
+            btn.variant = "default"
+            btn.disabled = True
+        else:
+            btn.label = "Accept License (*)"
+            btn.variant = "default"
+            btn.disabled = False
+
+    def _toggle_package_license(self, pkg: PackageInfo) -> None:
+        if not self._ensure_priv_for_config_write():
+            return
+        accepted, _missing = self.backend.check_license_status(pkg)
+        pkg_rules = self.backend.find_package_license_rules(pkg.atom)
+        try:
+            if accepted is False or not pkg_rules:
+                target, value = self.backend.accept_package_license(pkg)
+                self.notify(f"Accepted license ({value}) for {pkg.atom} in {target}")
+            else:
+                self.backend.remove_package_license(pkg.atom)
+                self.notify(f"Removed license rule for {pkg.atom}")
+            self.refresh_rules()
+            if self._selected_search_pkg is not None:
+                self._update_search_detail(self._selected_search_pkg)
+            if self._selected_installed_pkg is not None:
+                self._update_installed_detail(self._selected_installed_pkg)
+        except Exception as exc:
+            self.notify(f"Failed to update license rule: {exc}", severity="error")
 
     def _format_license_line(self, pkg: PackageInfo) -> str:
         accepted, missing = self.backend.check_license_status(pkg)
@@ -623,11 +670,7 @@ class GpkgApp(App[None]):
             )
 
         elif bid == "btn-search-lic" and self._selected_search_pkg:
-            self._open_rule_editor(
-                "package.license",
-                atom=self._selected_search_pkg.atom,
-                value=self._default_license_value(self._selected_search_pkg),
-            )
+            self._toggle_package_license(self._selected_search_pkg)
 
         elif bid == "btn-installed-refresh":
             self.refresh_installed()
@@ -651,11 +694,7 @@ class GpkgApp(App[None]):
             )
 
         elif bid == "btn-inst-lic" and self._selected_installed_pkg:
-            self._open_rule_editor(
-                "package.license",
-                atom=self._selected_installed_pkg.atom,
-                value=self._default_license_value(self._selected_installed_pkg),
-            )
+            self._toggle_package_license(self._selected_installed_pkg)
 
         elif bid == "btn-sync":
             self._run_command_spec(self.backend.build_sync_spec())
