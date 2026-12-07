@@ -25,6 +25,7 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
   - Selectable DE/WM: `KDE Plasma`, `GNOME`, `Hyprland`, `Sway`, `Xfce`, or `none` (minimal TTY).
   - Automatic or custom Display Manager (`SDDM`, `GDM`, `greetd + tuigreet`, `LightDM`, `none`).
   - Auto-detected or manual `VIDEO_CARDS` (`amdgpu`, `intel`, `nvidia`, `nouveau`, `virtio`, `vmware`), PipeWire audio, NetworkManager/dhcpcd/iwd, microcode, and `sudo`/`doas`.
+  - Optional printing stack (`CUPS`, `Avahi`, `cups-browsed`, `Gutenprint`, `HPLIP`) and native multilib gaming stack (`steam-overlay`, `Steam`, 32-bit `Vulkan`/`Mesa`/`NVIDIA`, `GameMode`, `MangoHud`).
 - **Safety & Resumability**:
   - `--dry-run` simulation mode (no disk or mount modifications).
   - Step-based checkpointing and `--resume`.

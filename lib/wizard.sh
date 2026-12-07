@@ -142,6 +142,22 @@ No disks will be modified until you review the full summary and confirm."
         ENABLE_SSH="no"
     fi
 
+    if tui_yesno "Printing Support" "Enable printing support (CUPS, Avahi network discovery, Gutenprint & HPLIP drivers)?" "no"; then
+        ENABLE_PRINTING="yes"
+    else
+        ENABLE_PRINTING="no"
+    fi
+
+    if [[ "${LIBC}" == "glibc" ]] && [[ "${STAGE3_VARIANT}" != "hardened-nomultilib" ]]; then
+        if tui_yesno "Gaming Support" "Enable native gaming support (Steam via steam-overlay, 32-bit Vulkan/Mesa, GameMode, MangoHud)?" "no"; then
+            ENABLE_GAMING="yes"
+        else
+            ENABLE_GAMING="no"
+        fi
+    else
+        ENABLE_GAMING="no"
+    fi
+
     AUDIO_STACK="$(tui_menu "Audio Stack" "Choose audio server:" \
         "pipewire" "PipeWire + WirePlumber (modern audio/video routing)" \
         "none"     "No audio server (headless / server)")"

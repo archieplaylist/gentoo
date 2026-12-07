@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# steps/09_network_audio.sh - Networking, chrony time sync, zram swap, SSH, and PipeWire audio
+# steps/09_network_audio.sh - Networking, chrony time sync, zram swap, SSH, PipeWire audio, and printing
 
 step_09_network_audio() {
     # 1. Networking
@@ -58,5 +58,35 @@ EOF
         log_info "Installing PipeWire + WirePlumber..."
         write_target_file "/etc/portage/package.use/pipewire" "media-video/pipewire sound-server pipewire-alsa" 0644
         run_cmd emerge --noreplace media-video/pipewire media-video/wireplumber
+    fi
+
+    # 6. Optional Printing stack (CUPS + Avahi + Gutenprint + HPLIP)
+    if [[ "${ENABLE_PRINTING:-no}" == "yes" ]]; then
+        log_info "Installing printing stack (CUPS, Avahi, cups-browsed, Gutenprint, HPLIP)..."
+        write_target_file "/etc/portage/package.use/printing" "net-print/cups zeroconf" 0644
+        run_cmd emerge --noreplace \
+            net-print/cups \
+            net-dns/avahi \
+            net-print/cups-browsed \
+            net-print/gutenprint \
+            net-print/hplip
+
+        if [[ "${INIT_SYSTEM}" == "systemd" ]]; then
+            local cups_unit="cups.service"
+            if [[ "${DRY_RUN}" -eq 0 ]] && [[ ! -f /usr/lib/systemd/system/cups.service ]] && [[ -f /usr/lib/systemd/system/org.cups.cupsd.service ]]; then
+                cups_unit="org.cups.cupsd.service"
+            fi
+            enable_service "${cups_unit}" "default"
+        else
+            enable_service "cupsd" "default"
+        fi
+        enable_service "avahi-daemon" "default"
+        enable_service "cups-browsed" "default"
+
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+            log_info "[DRY-RUN] usermod -aG lpadmin ${USERNAME}"
+        elif getent group lpadmin >/dev/null 2>&1; then
+            run_cmd usermod -aG lpadmin "${USERNAME}" || true
+        fi
     fi
 }

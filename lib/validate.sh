@@ -32,6 +32,8 @@ readonly -a CONFIG_KEYS=(
     PRIV_ESC
     NETWORK_MANAGER
     ENABLE_SSH
+    ENABLE_PRINTING
+    ENABLE_GAMING
     AUDIO_STACK
     GPU_DRIVER
     DESKTOP_ENV
@@ -68,6 +70,8 @@ init_default_config() {
     : "${PRIV_ESC:="sudo"}"
     : "${NETWORK_MANAGER:="networkmanager"}"
     : "${ENABLE_SSH:="no"}"
+    : "${ENABLE_PRINTING:="no"}"
+    : "${ENABLE_GAMING:="no"}"
     : "${AUDIO_STACK:="pipewire"}"
     : "${GPU_DRIVER:="auto"}"
     : "${DESKTOP_ENV:="none"}"
@@ -175,6 +179,8 @@ PRIV_ESC="${PRIV_ESC}"
 # Networking, Audio & Desktop
 NETWORK_MANAGER="${NETWORK_MANAGER}"
 ENABLE_SSH="${ENABLE_SSH}"
+ENABLE_PRINTING="${ENABLE_PRINTING}"
+ENABLE_GAMING="${ENABLE_GAMING}"
 AUDIO_STACK="${AUDIO_STACK}"
 GPU_DRIVER="${GPU_DRIVER}"
 DESKTOP_ENV="${DESKTOP_ENV}"
@@ -360,6 +366,16 @@ validate_config() {
         *) _add_err "Invalid ENABLE_SSH '${ENABLE_SSH:-}'. Expected: yes | no." ;;
     esac
 
+    case "${ENABLE_PRINTING:-}" in
+        yes|no) ;;
+        *) _add_err "Invalid ENABLE_PRINTING '${ENABLE_PRINTING:-}'. Expected: yes | no." ;;
+    esac
+
+    case "${ENABLE_GAMING:-}" in
+        yes|no) ;;
+        *) _add_err "Invalid ENABLE_GAMING '${ENABLE_GAMING:-}'. Expected: yes | no." ;;
+    esac
+
     case "${AUDIO_STACK:-}" in
         pipewire|none) ;;
         *) _add_err "Invalid AUDIO_STACK '${AUDIO_STACK:-}'. Expected: pipewire | none." ;;
@@ -409,6 +425,11 @@ validate_config() {
     fi
     if [[ "${effective_gpu}" == "nvidia" ]] && [[ "${LIBC}" == "musl" ]]; then
         _add_err "Incompatible combination: GPU_DRIVER=nvidia (proprietary) is not supported on LIBC=musl. Use nouveau or switch to glibc."
+    fi
+
+    # 6. Native gaming (Steam + 32-bit multilib) requires glibc multilib
+    if [[ "${ENABLE_GAMING}" == "yes" ]] && [[ "${LIBC}" == "musl" || "${STAGE3_VARIANT}" == "hardened-nomultilib" ]]; then
+        _add_err "Incompatible combination: ENABLE_GAMING=yes requires glibc with 32-bit multilib (unsupported on LIBC=${LIBC} / STAGE3_VARIANT=${STAGE3_VARIANT})."
     fi
 
     # --- Warnings & Auto-Adjustments ---

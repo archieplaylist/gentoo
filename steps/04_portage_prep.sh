@@ -22,6 +22,9 @@ generate_make_conf() {
     if [[ "${AUDIO_STACK}" == "pipewire" ]]; then
         use_flags+=(pipewire sound-server -pulseaudio)
     fi
+    if [[ "${ENABLE_PRINTING:-no}" == "yes" ]]; then
+        use_flags+=(cups zeroconf)
+    fi
     if [[ "${DESKTOP_ENV}" == "kde" || "${DESKTOP_ENV}" == "gnome" || "${DESKTOP_ENV}" == "hyprland" || "${DESKTOP_ENV}" == "sway" ]]; then
         use_flags+=(wayland)
     fi

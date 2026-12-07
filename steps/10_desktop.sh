@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
-# steps/10_desktop.sh - GPU drivers, Desktop Environment / Window Manager, Display Manager, extra packages
+# steps/10_desktop.sh - GPU drivers, Desktop Environment / Window Manager, Display Manager, gaming, extra packages
+
+# Pure generator: outputs /etc/portage/package.use/gaming content
+# Args: <effective_gpu>
+generate_gaming_package_use() {
+    local gpu="${1:-none}"
+    cat <<EOF
+# Targeted 32-bit multilib & Vulkan USE flags for native Gentoo gaming
+media-libs/mesa abi_x86_32 vulkan
+media-libs/vulkan-loader abi_x86_32
+games-util/gamemode abi_x86_32
+games-util/mangohud abi_x86_32
+EOF
+    if [[ "${gpu}" == "nvidia" ]]; then
+        printf 'x11-drivers/nvidia-drivers abi_x86_32\n'
+    fi
+    if [[ "${AUDIO_STACK:-pipewire}" == "pipewire" ]]; then
+        printf 'media-video/pipewire abi_x86_32\n'
+    fi
+}
 
 _configure_greetd() {
     local session_cmd="$1"
@@ -21,6 +40,13 @@ step_10_desktop() {
     local effective_gpu="${GPU_DRIVER}"
     if [[ "${effective_gpu}" == "auto" ]]; then
         effective_gpu="$(detect_gpu_driver)"
+    fi
+
+    # Pre-seed 32-bit multilib GPU/Vulkan/PipeWire USE flags before emerging drivers
+    if [[ "${ENABLE_GAMING:-no}" == "yes" ]]; then
+        local gaming_use
+        gaming_use="$(generate_gaming_package_use "${effective_gpu}")"
+        write_target_file "/etc/portage/package.use/gaming" "${gaming_use}" 0644
     fi
 
     case "${effective_gpu}" in
@@ -122,7 +148,40 @@ step_10_desktop() {
             ;;
     esac
 
-    # 4. Extra user-requested packages
+    # 4. Optional Native Gaming stack (steam-overlay + Vulkan + GameMode + MangoHud)
+    if [[ "${ENABLE_GAMING:-no}" == "yes" ]]; then
+        log_info "Configuring native gaming stack (steam-overlay, Vulkan, GameMode, MangoHud, Steam)..."
+
+        local gaming_keywords
+        gaming_keywords="$(cat <<EOF
+games-util/steam-launcher ~amd64
+games-util/steam-devices ~amd64
+games-util/mangohud ~amd64
+games-util/gamemode ~amd64
+EOF
+)"
+        write_target_file "/etc/portage/package.accept_keywords/gaming" "${gaming_keywords}" 0644
+        write_target_file "/etc/portage/package.license/gaming" "games-util/steam-launcher ValveSteamLicense" 0644
+
+        run_cmd emerge --noreplace app-eselect/eselect-repository dev-vcs/git
+        run_cmd eselect repository enable steam-overlay || true
+        run_cmd emaint sync -r steam-overlay || true
+
+        run_cmd emerge --noreplace --autounmask --autounmask-write --autounmask-continue=y \
+            media-libs/vulkan-loader \
+            games-util/gamemode \
+            games-util/mangohud \
+            games-util/steam-devices \
+            games-util/steam-launcher
+
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+            log_info "[DRY-RUN] usermod -aG gamemode ${USERNAME}"
+        elif getent group gamemode >/dev/null 2>&1; then
+            run_cmd usermod -aG gamemode "${USERNAME}" || true
+        fi
+    fi
+
+    # 5. Extra user-requested packages
     if [[ -n "${EXTRA_PACKAGES:-}" ]]; then
         local -a extra_arr=()
         read -r -a extra_arr <<< "${EXTRA_PACKAGES}"

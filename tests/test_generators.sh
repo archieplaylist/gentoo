@@ -17,6 +17,8 @@ source "${REPO_DIR}/steps/03_stage3.sh"
 source "${REPO_DIR}/steps/04_portage_prep.sh"
 # shellcheck source=steps/08_bootloader.sh
 source "${REPO_DIR}/steps/08_bootloader.sh"
+# shellcheck source=steps/10_desktop.sh
+source "${REPO_DIR}/steps/10_desktop.sh"
 
 # 1. Partition path naming
 assert_eq "/dev/sda1" "$(part_path /dev/sda 1)" "part_path SATA disk"
@@ -124,3 +126,21 @@ ENCRYPT_ROOT="yes"
 FILESYSTEM="xfs"
 cmd_xfs_luks="$(generate_kernel_cmdline "ROOT-222" "LUKS-999")"
 assert_eq "rd.luks.uuid=LUKS-999 root=/dev/mapper/cryptroot rw quiet" "${cmd_xfs_luks}" "cmdline LUKS2 + xfs"
+
+# 8. make.conf includes cups + zeroconf when ENABLE_PRINTING=yes
+load_config_file "${REPO_DIR}/config/example.conf"
+ENABLE_PRINTING="yes"
+mc_print="$(generate_make_conf)"
+assert_contains "${mc_print}" "cups zeroconf" "make.conf enables cups and zeroconf USE flags"
+
+# 9. Gaming package.use generator (NVIDIA + PipeWire vs AMD + none)
+AUDIO_STACK="pipewire"
+gpu_use_nv="$(generate_gaming_package_use "nvidia")"
+assert_contains "${gpu_use_nv}" "x11-drivers/nvidia-drivers abi_x86_32" "gaming package.use includes nvidia 32-bit"
+assert_contains "${gpu_use_nv}" "media-video/pipewire abi_x86_32" "gaming package.use includes pipewire 32-bit"
+assert_contains "${gpu_use_nv}" "media-libs/vulkan-loader abi_x86_32" "gaming package.use includes vulkan-loader 32-bit"
+
+AUDIO_STACK="none"
+gpu_use_amd="$(generate_gaming_package_use "amdgpu")"
+assert_not_contains "${gpu_use_amd}" "nvidia-drivers" "gaming package.use omits nvidia for amdgpu"
+assert_not_contains "${gpu_use_amd}" "pipewire" "gaming package.use omits pipewire when AUDIO_STACK=none"

@@ -90,3 +90,30 @@ assert_eq "0" "${#VALIDATION_ERRORS[@]}" "xfs config has 0 validation errors"
 FILESYSTEM="zfs"
 assert_fail "reject unsupported FILESYSTEM=zfs" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "Expected: ext4 | btrfs | xfs." "invalid filesystem error lists xfs"
+
+# 10. Printing & gaming validation and compatibility guardrails
+load_config_file "${REPO_DIR}/config/example.conf"
+ENABLE_PRINTING="yes"
+ENABLE_GAMING="yes"
+assert_ok "accept printing + gaming on glibc multilib" validate_config
+assert_eq "0" "${#VALIDATION_ERRORS[@]}" "printing+gaming on glibc has 0 errors"
+
+load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="musl"
+INIT_SYSTEM="openrc"
+STAGE3_VARIANT="minimal"
+DESKTOP_ENV="none"
+BOOTLOADER="grub"
+ENABLE_GAMING="yes"
+assert_fail "reject gaming + musl" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "ENABLE_GAMING=yes requires glibc with 32-bit multilib" "gaming+musl error"
+
+load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="glibc"
+INIT_SYSTEM="openrc"
+STAGE3_VARIANT="hardened-nomultilib"
+DESKTOP_ENV="none"
+BOOTLOADER="grub"
+ENABLE_GAMING="yes"
+assert_fail "reject gaming + hardened-nomultilib" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "ENABLE_GAMING=yes requires glibc with 32-bit multilib" "gaming+nomultilib error"
