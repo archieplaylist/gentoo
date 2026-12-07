@@ -89,7 +89,7 @@ step_10_desktop() {
 
     case "${effective_dm}" in
         sddm)
-            run_cmd emerge --noreplace x11-misc/sddm
+            run_cmd emerge --noreplace gui-apps/sddm
             if [[ "${INIT_SYSTEM}" == "systemd" ]]; then
                 enable_service "sddm" "default"
             else
