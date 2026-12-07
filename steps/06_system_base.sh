@@ -64,7 +64,21 @@ EOF
     else
         printf 'root:%s\n' "${GENTOO_ROOT_PASS}" | chpasswd
         if ! id -u "${USERNAME}" >/dev/null 2>&1; then
-            useradd -m -G wheel,audio,video,input,plugdev -s /bin/bash "${USERNAME}"
+            local desired_groups=(wheel audio video input plugdev)
+            local existing_groups=()
+            local grp
+            for grp in "${desired_groups[@]}"; do
+                if getent group "${grp}" >/dev/null 2>&1; then
+                    existing_groups+=("${grp}")
+                fi
+            done
+            if (( ${#existing_groups[@]} > 0 )); then
+                local group_list
+                group_list="$(IFS=','; printf '%s' "${existing_groups[*]}")"
+                useradd -m -G "${group_list}" -s /bin/bash "${USERNAME}"
+            else
+                useradd -m -s /bin/bash "${USERNAME}"
+            fi
         fi
         printf '%s:%s\n' "${USERNAME}" "${GENTOO_USER_PASS}" | chpasswd
         # Immediately remove temporary secrets file inside chroot
