@@ -205,15 +205,145 @@ def remove_portage_rule_text(existing_text: str, atom: str) -> str:
 
 def parse_license_groups(raw: str) -> list[str]:
     """Parse /var/db/repos/gentoo/profiles/license_groups into ['@GROUP', ...]."""
-    groups: list[str] = []
+    return list(parse_license_group_map(raw).keys())
+
+
+def parse_license_group_map(raw: str) -> dict[str, set[str]]:
+    """Parse profiles/license_groups into {'@GROUP': {'LIC1', '@SUBGROUP', ...}}."""
+    groups: dict[str, set[str]] = {}
     for line in raw.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        parts = stripped.split(None, 1)
-        if parts:
-            groups.append(f"@{parts[0]}")
+        parts = stripped.split()
+        if not parts:
+            continue
+        key = f"@{parts[0]}"
+        groups.setdefault(key, set()).update(parts[1:])
     return groups
+
+
+def parse_make_conf_accept_license(raw: str) -> list[str]:
+    """Extract ACCEPT_LICENSE tokens from /etc/portage/make.conf (default: -* @FREE)."""
+    tokens: list[str] = ["-*", "@FREE"]
+    # Match ACCEPT_LICENSE="..." or ACCEPT_LICENSE='...' or unquoted single token
+    for match in re.finditer(
+        r'^\s*ACCEPT_LICENSE\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s#]+))',
+        raw,
+        flags=re.MULTILINE,
+    ):
+        val = match.group(1) or match.group(2) or match.group(3) or ""
+        parts = val.split()
+        if parts and parts[0] == "${ACCEPT_LICENSE}":
+            tokens.extend(parts[1:])
+        else:
+            tokens = parts
+    return tokens
+
+
+def extract_license_tokens(license_expr: str) -> list[str]:
+    """Extract individual license names from a Portage LICENSE expression."""
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for tok in license_expr.split():
+        if tok in ("(", ")", "||") or tok.endswith("?"):
+            continue
+        if tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
+    return tokens
+
+
+def _atom_rule_matches(rule_atom: str, pkg_atom: str) -> bool:
+    """Return True if a package.license atom pattern matches `category/package`."""
+    cleaned = rule_atom.strip()
+    if cleaned in ("*/*", "*"):
+        return True
+    # Strip version operators like >=, <=, =, ~, <, >
+    cleaned = re.sub(r"^[><=~]+", "", cleaned)
+    # Strip slot/repo suffixes (:slot, ::repo)
+    cleaned = cleaned.split(":", 1)[0]
+    if cleaned == pkg_atom:
+        return True
+    if cleaned.endswith("/*") and "/" in pkg_atom:
+        return pkg_atom.split("/", 1)[0] == cleaned.split("/", 1)[0]
+    # Handle versioned atoms like app-editors/vscode-1.95.0
+    if "/" in cleaned and "/" in pkg_atom:
+        r_cat, r_pf = cleaned.split("/", 1)
+        p_cat, p_name = pkg_atom.split("/", 1)
+        if r_cat == p_cat:
+            r_name, _ = split_pf(r_pf)
+            if r_name == p_name:
+                return True
+    return False
+
+
+def _expand_license_token(token: str, group_map: dict[str, set[str]]) -> set[str]:
+    """Recursively expand a license or @GROUP token into individual license names."""
+    if not token.startswith("@"):
+        return {token}
+    expanded: set[str] = set()
+    stack = [token]
+    visited: set[str] = set()
+    while stack:
+        cur = stack.pop()
+        if cur in visited:
+            continue
+        visited.add(cur)
+        for member in group_map.get(cur, ()):
+            if member.startswith("@"):
+                stack.append(member)
+            else:
+                expanded.add(member)
+    return expanded
+
+
+def evaluate_license_acceptance(
+    atom: str,
+    license_expr: str,
+    global_tokens: list[str],
+    pkg_rules: list[PortageRule],
+    group_map: dict[str, set[str]],
+) -> tuple[bool, list[str]]:
+    """Evaluate whether all licenses in `license_expr` are accepted for `atom`.
+
+    Returns:
+        (is_accepted, missing_licenses)
+    """
+    required = extract_license_tokens(license_expr)
+    if not required:
+        return True, []
+
+    effective_tokens = list(global_tokens)
+    for rule in pkg_rules:
+        if _atom_rule_matches(rule.atom, atom):
+            effective_tokens.extend(rule.value.split())
+
+    accept_all = False
+    accepted: set[str] = set()
+    denied: set[str] = set()
+
+    for tok in effective_tokens:
+        if tok == "*":
+            accept_all = True
+            denied.clear()
+        elif tok == "-*":
+            accept_all = False
+            accepted.clear()
+            denied.clear()
+        elif tok.startswith("-"):
+            neg = _expand_license_token(tok[1:], group_map)
+            accepted.difference_update(neg)
+            denied.update(neg)
+        else:
+            pos = _expand_license_token(tok, group_map)
+            accepted.update(pos)
+            denied.difference_update(pos)
+
+    missing = [
+        lic for lic in required if not ((accept_all and lic not in denied) or lic in accepted)
+    ]
+    return (len(missing) == 0), missing
 
 
 def parse_eselect_news_list(raw: str) -> list[NewsItem]:
@@ -365,6 +495,60 @@ class PortageBackend:
 
         ordered_groups = ["*"] + sorted(g for g in groups if g != "*")
         return ordered_groups + sorted(individual, key=str.lower)
+
+    def _load_license_group_map(self) -> dict[str, set[str]]:
+        group_map: dict[str, set[str]] = {}
+        repo_roots: list[Path] = []
+        if self.repos_dir.is_dir():
+            try:
+                repo_roots.extend(sorted(p for p in self.repos_dir.iterdir() if p.is_dir()))
+            except OSError:
+                pass
+        legacy_portage = Path("/usr/portage")
+        if legacy_portage.is_dir():
+            repo_roots.append(legacy_portage)
+
+        for repo in repo_roots:
+            lg_file = repo / "profiles" / "license_groups"
+            if lg_file.is_file():
+                try:
+                    parsed = parse_license_group_map(
+                        lg_file.read_text(encoding="utf-8", errors="replace")
+                    )
+                    for k, v in parsed.items():
+                        group_map.setdefault(k, set()).update(v)
+                except OSError:
+                    pass
+        return group_map
+
+    def _read_global_accept_license(self) -> list[str]:
+        make_conf = self.portage_dir / "make.conf"
+        if make_conf.is_file():
+            try:
+                return parse_make_conf_accept_license(
+                    make_conf.read_text(encoding="utf-8", errors="replace")
+                )
+            except OSError:
+                pass
+        return ["-*", "@FREE"]
+
+    def check_license_status(self, pkg: PackageInfo) -> tuple[bool | None, list[str]]:
+        """Check whether `pkg.license` is accepted under make.conf + package.license.
+
+        Returns:
+            (None, []) if license metadata is unavailable.
+            (True, []) if accepted.
+            (False, [missing_licenses...]) if not accepted.
+        """
+        if not pkg.license.strip():
+            return None, []
+        global_tokens = self._read_global_accept_license()
+        pkg_rules = self.list_rules("package.license")
+        group_map = self._load_license_group_map()
+        accepted, missing = evaluate_license_acceptance(
+            pkg.atom, pkg.license, global_tokens, pkg_rules, group_map
+        )
+        return accepted, missing
 
     def list_installed(self, world_only: bool = True) -> list[PackageInfo]:
         """List installed packages by scanning /var/db/pkg (no root required)."""
@@ -752,6 +936,23 @@ class MockPortageBackend(PortageBackend):
             "ValveSteamLicense",
             "google-chrome",
         ]
+
+    def check_license_status(self, pkg: PackageInfo) -> tuple[bool | None, list[str]]:
+        if not pkg.license.strip():
+            return None, []
+        demo_groups = {
+            "@FREE": {"Apache-2.0", "BSD", "GPL-2", "GPL-3", "MIT"},
+            "@BINARY-REDISTRIBUTABLE": set(),
+            "@EULA": {"MS-vscode-EULA", "ValveSteamLicense", "google-chrome"},
+        }
+        accepted, missing = evaluate_license_acceptance(
+            pkg.atom,
+            pkg.license,
+            ["-*", "@FREE", "@BINARY-REDISTRIBUTABLE"],
+            self._license_rules,
+            demo_groups,
+        )
+        return accepted, missing
 
     def list_installed(self, world_only: bool = True) -> list[PackageInfo]:
         return [

@@ -362,7 +362,7 @@ class GpkgApp(App[None]):
             f"In @world: {'yes' if pkg.in_world else 'no'}",
         ]
         if pkg.license:
-            lines.append(f"License: {pkg.license}")
+            lines.append(self._format_license_line(pkg))
         if pkg.homepage:
             lines.append(f"Homepage: {pkg.homepage}")
         if pkg.description:
@@ -425,7 +425,7 @@ class GpkgApp(App[None]):
             f"In @world: {'yes' if pkg.in_world else 'no'}",
         ]
         if pkg.license:
-            lines.append(f"License: {pkg.license}")
+            lines.append(self._format_license_line(pkg))
         if use_str:
             lines.append(f"USE: {use_str}")
         if pkg.description:
@@ -433,6 +433,21 @@ class GpkgApp(App[None]):
         detail.update("\n".join(lines))
 
     # --- USE & Keywords Tab ---
+
+    def _format_license_line(self, pkg: PackageInfo) -> str:
+        accepted, missing = self.backend.check_license_status(pkg)
+        if accepted is True:
+            return f"License: {pkg.license} [Accepted]"
+        if accepted is False:
+            missing_str = ", ".join(missing)
+            return f"License: {pkg.license} [NOT ACCEPTED: {missing_str}]"
+        return f"License: {pkg.license}"
+
+    def _default_license_value(self, pkg: PackageInfo) -> str:
+        accepted, missing = self.backend.check_license_status(pkg)
+        if accepted is False and missing:
+            return " ".join(missing)
+        return pkg.license or "*"
 
     def refresh_rules(self) -> None:
         self._use_rules = self.backend.list_rules("package.use")
@@ -464,6 +479,10 @@ class GpkgApp(App[None]):
                 target = self.backend.save_rule(subdir, result[0], result[1])
                 self.notify(f"Saved {result[0]} to {target}")
                 self.refresh_rules()
+                if self._selected_search_pkg is not None:
+                    self._update_search_detail(self._selected_search_pkg)
+                if self._selected_installed_pkg is not None:
+                    self._update_installed_detail(self._selected_installed_pkg)
                 # Refresh active search results when rules (e.g., license/keywords) change
                 q = self.query_one("#search-input", Input).value.strip()
                 if q:
@@ -601,7 +620,7 @@ class GpkgApp(App[None]):
             self._open_rule_editor(
                 "package.license",
                 atom=self._selected_search_pkg.atom,
-                value=self._selected_search_pkg.license or "*",
+                value=self._default_license_value(self._selected_search_pkg),
             )
 
         elif bid == "btn-installed-refresh":
@@ -629,7 +648,7 @@ class GpkgApp(App[None]):
             self._open_rule_editor(
                 "package.license",
                 atom=self._selected_installed_pkg.atom,
-                value=self._selected_installed_pkg.license or "*",
+                value=self._default_license_value(self._selected_installed_pkg),
             )
 
         elif bid == "btn-sync":

@@ -13,11 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gpkg.portage_backend import (
     MockPortageBackend,
     PortageBackend,
+    evaluate_license_acceptance,
+    extract_license_tokens,
     parse_eix_output,
     parse_emerge_search_output,
     parse_eselect_news_list,
     parse_eselect_repo_list,
     parse_license_groups,
+    parse_make_conf_accept_license,
     parse_portage_rules,
     parse_world_file,
     remove_portage_rule_text,
@@ -122,6 +125,52 @@ Searching...
             self.assertIn("@EULA", licenses)
             self.assertIn("MS-vscode-EULA", licenses)
             self.assertIn("google-chrome", licenses)
+
+    def test_license_acceptance_evaluation(self) -> None:
+        self.assertEqual(
+            extract_license_tokens("MIT || ( Apache-2.0 foo? ( MS-vscode-EULA ) )"),
+            ["MIT", "Apache-2.0", "MS-vscode-EULA"],
+        )
+        self.assertEqual(
+            parse_make_conf_accept_license('ACCEPT_LICENSE="@FREE @BINARY-REDISTRIBUTABLE"\n'),
+            ["@FREE", "@BINARY-REDISTRIBUTABLE"],
+        )
+        group_map = {"@FREE": {"MIT", "Apache-2.0"}, "@EULA": {"MS-vscode-EULA"}}
+
+        # Not accepted globally
+        ok, missing = evaluate_license_acceptance(
+            "app-editors/vscode",
+            "MIT MS-vscode-EULA",
+            ["-*", "@FREE"],
+            [],
+            group_map,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(missing, ["MS-vscode-EULA"])
+
+        # Accepted via package.license rule
+        from gpkg.models import PortageRule
+
+        ok2, missing2 = evaluate_license_acceptance(
+            "app-editors/vscode",
+            "MIT MS-vscode-EULA",
+            ["-*", "@FREE"],
+            [PortageRule("app-editors/vscode", "MS-vscode-EULA")],
+            group_map,
+        )
+        self.assertTrue(ok2)
+        self.assertEqual(missing2, [])
+
+        # Accepted via wildcard '*'
+        ok3, missing3 = evaluate_license_acceptance(
+            "app-editors/vscode",
+            "MIT MS-vscode-EULA",
+            ["-*", "@FREE"],
+            [PortageRule("app-editors/vscode", "*")],
+            group_map,
+        )
+        self.assertTrue(ok3)
+        self.assertEqual(missing3, [])
 
 
 class TestPortageRulesAndVdb(unittest.TestCase):
