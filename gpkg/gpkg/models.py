@@ -16,6 +16,7 @@ class PackageInfo:
     homepage: str = ""
     slot: str = ""
     repository: str = ""
+    license: str = ""
     use_flags: tuple[str, ...] = field(default_factory=tuple)
     in_world: bool = False
 

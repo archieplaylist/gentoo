@@ -50,7 +50,7 @@ class GpkgApp(App[None]):
         Binding("1", "switch_tab('tab-search')", "Search"),
         Binding("2", "switch_tab('tab-installed')", "Installed"),
         Binding("3", "switch_tab('tab-update')", "Update"),
-        Binding("4", "switch_tab('tab-config')", "USE/Keywords"),
+        Binding("4", "switch_tab('tab-config')", "Portage Rules"),
         Binding("5", "switch_tab('tab-overlays')", "Overlays"),
         Binding("6", "switch_tab('tab-maint')", "Maintenance"),
         Binding("/", "focus_search", "Find"),
@@ -72,6 +72,7 @@ class GpkgApp(App[None]):
         self._installed_filtered: list[PackageInfo] = []
         self._use_rules: list[PortageRule] = []
         self._kw_rules: list[PortageRule] = []
+        self._lic_rules: list[PortageRule] = []
         self._overlays_all: list[OverlayRepo] = []
         self._overlays_filtered: list[OverlayRepo] = []
         self._news_items: list[NewsItem] = []
@@ -105,6 +106,12 @@ class GpkgApp(App[None]):
                                 variant="default",
                                 disabled=True,
                             )
+                            yield Button(
+                                "Accept License",
+                                id="btn-search-lic",
+                                variant="default",
+                                disabled=True,
+                            )
 
             # 2. Installed (@world)
             with TabPane("2 Installed", id="tab-installed"):
@@ -125,6 +132,12 @@ class GpkgApp(App[None]):
                             yield Button(
                                 f"Add {detect_default_keyword()} Keyword",
                                 id="btn-inst-kw",
+                                variant="default",
+                                disabled=True,
+                            )
+                            yield Button(
+                                "Accept License",
+                                id="btn-inst-lic",
                                 variant="default",
                                 disabled=True,
                             )
@@ -150,23 +163,27 @@ class GpkgApp(App[None]):
                         yield Button("Update @world", id="btn-update-world", variant="primary")
                         yield Button("Rebuild @preserved-rebuild", id="btn-preserved", variant="default")
 
-            # 4. USE Flags & Keywords
-            with TabPane("4 USE & Keywords", id="tab-config"):
-                with Horizontal(classes="split-pane"):
-                    with Vertical(classes="table-pane"):
-                        yield Label("package.use (/etc/portage/package.use)", classes="section-title")
-                        yield DataTable(id="use-table", cursor_type="row")
+            # 4. Portage Rules (USE, Keywords, Licenses)
+            with TabPane("4 Portage Rules", id="tab-config"):
+                with TabbedContent(id="config-subtabs"):
+                    with TabPane("package.use", id="subtab-use"):
+                        yield DataTable(id="use-table", cursor_type="row", classes="table-pane")
                         with Horizontal(classes="action-row"):
                             yield Button("Add USE Rule", id="btn-use-add", variant="primary")
                             yield Button("Edit", id="btn-use-edit", variant="default")
                             yield Button("Delete", id="btn-use-del", variant="error")
-                    with Vertical(classes="table-pane"):
-                        yield Label("package.accept_keywords", classes="section-title")
-                        yield DataTable(id="kw-table", cursor_type="row")
+                    with TabPane("package.accept_keywords", id="subtab-kw"):
+                        yield DataTable(id="kw-table", cursor_type="row", classes="table-pane")
                         with Horizontal(classes="action-row"):
                             yield Button("Add Keyword", id="btn-kw-add", variant="primary")
                             yield Button("Edit", id="btn-kw-edit", variant="default")
                             yield Button("Delete", id="btn-kw-del", variant="error")
+                    with TabPane("package.license", id="subtab-lic"):
+                        yield DataTable(id="lic-table", cursor_type="row", classes="table-pane")
+                        with Horizontal(classes="action-row"):
+                            yield Button("Add License Rule", id="btn-lic-add", variant="primary")
+                            yield Button("Edit", id="btn-lic-edit", variant="default")
+                            yield Button("Delete", id="btn-lic-del", variant="error")
 
             # 5. Overlays (eselect repository)
             with TabPane("5 Overlays", id="tab-overlays"):
@@ -207,6 +224,9 @@ class GpkgApp(App[None]):
 
         kw_tbl = self.query_one("#kw-table", DataTable)
         kw_tbl.add_columns("Atom", "Keywords", "File")
+
+        lic_tbl = self.query_one("#lic-table", DataTable)
+        lic_tbl.add_columns("Atom", "Licenses", "File")
 
         ov_tbl = self.query_one("#overlay-table", DataTable)
         ov_tbl.add_columns("Overlay", "Status", "Description")
@@ -320,7 +340,13 @@ class GpkgApp(App[None]):
     def _update_search_detail(self, pkg: PackageInfo | None) -> None:
         self._selected_search_pkg = pkg
         detail = self.query_one("#search-detail", Static)
-        btns = ("#btn-search-install", "#btn-search-reinstall", "#btn-search-use", "#btn-search-kw")
+        btns = (
+            "#btn-search-install",
+            "#btn-search-reinstall",
+            "#btn-search-use",
+            "#btn-search-kw",
+            "#btn-search-lic",
+        )
         for b in btns:
             self.query_one(b, Button).disabled = pkg is None
         if pkg is None:
@@ -332,6 +358,8 @@ class GpkgApp(App[None]):
             f"Installed: {pkg.installed_version or 'not installed'}",
             f"In @world: {'yes' if pkg.in_world else 'no'}",
         ]
+        if pkg.license:
+            lines.append(f"License: {pkg.license}")
         if pkg.homepage:
             lines.append(f"Homepage: {pkg.homepage}")
         if pkg.description:
@@ -375,7 +403,13 @@ class GpkgApp(App[None]):
     def _update_installed_detail(self, pkg: PackageInfo | None) -> None:
         self._selected_installed_pkg = pkg
         detail = self.query_one("#installed-detail", Static)
-        for b in ("#btn-inst-uninstall", "#btn-inst-reinstall", "#btn-inst-use", "#btn-inst-kw"):
+        for b in (
+            "#btn-inst-uninstall",
+            "#btn-inst-reinstall",
+            "#btn-inst-use",
+            "#btn-inst-kw",
+            "#btn-inst-lic",
+        ):
             self.query_one(b, Button).disabled = pkg is None
         if pkg is None:
             detail.update("Select an installed package.")
@@ -387,6 +421,8 @@ class GpkgApp(App[None]):
             f"Slot: {pkg.slot or '0'} | Repo: {pkg.repository or 'gentoo'}",
             f"In @world: {'yes' if pkg.in_world else 'no'}",
         ]
+        if pkg.license:
+            lines.append(f"License: {pkg.license}")
         if use_str:
             lines.append(f"USE: {use_str}")
         if pkg.description:
@@ -398,6 +434,7 @@ class GpkgApp(App[None]):
     def refresh_rules(self) -> None:
         self._use_rules = self.backend.list_rules("package.use")
         self._kw_rules = self.backend.list_rules("package.accept_keywords")
+        self._lic_rules = self.backend.list_rules("package.license")
 
         use_tbl = self.query_one("#use-table", DataTable)
         use_tbl.clear()
@@ -409,11 +446,22 @@ class GpkgApp(App[None]):
         for idx, r in enumerate(self._kw_rules):
             kw_tbl.add_row(r.atom, r.value, Path(r.source_file).name if r.source_file else "gpkg", key=str(idx))
 
+        lic_tbl = self.query_one("#lic-table", DataTable)
+        lic_tbl.clear()
+        for idx, r in enumerate(self._lic_rules):
+            lic_tbl.add_row(r.atom, r.value, Path(r.source_file).name if r.source_file else "gpkg", key=str(idx))
+
     def _open_rule_editor(self, subdir: str, atom: str = "", value: str = "") -> None:
         if subdir == "package.use":
             title = "Edit package.use Rule"
             label = "USE flags (space-separated, e.g., wayland -X):"
             placeholder = "wayland vulkan"
+        elif subdir == "package.license":
+            title = "Edit package.license Rule"
+            label = "Accepted licenses (e.g., google-chrome, ValveSteamLicense, or *):"
+            placeholder = "*"
+            if not value:
+                value = "*"
         else:
             title = "Edit package.accept_keywords Rule"
             label = "Keywords (e.g., ~amd64):"
@@ -540,6 +588,13 @@ class GpkgApp(App[None]):
                 value=detect_default_keyword(),
             )
 
+        elif bid == "btn-search-lic" and self._selected_search_pkg:
+            self._open_rule_editor(
+                "package.license",
+                atom=self._selected_search_pkg.atom,
+                value=self._selected_search_pkg.license or "*",
+            )
+
         elif bid == "btn-installed-refresh":
             self.refresh_installed()
 
@@ -559,6 +614,13 @@ class GpkgApp(App[None]):
                 "package.accept_keywords",
                 atom=self._selected_installed_pkg.atom,
                 value=detect_default_keyword(),
+            )
+
+        elif bid == "btn-inst-lic" and self._selected_installed_pkg:
+            self._open_rule_editor(
+                "package.license",
+                atom=self._selected_installed_pkg.atom,
+                value=self._selected_installed_pkg.license or "*",
             )
 
         elif bid == "btn-sync":
@@ -607,6 +669,24 @@ class GpkgApp(App[None]):
                 if self._ensure_priv_for_config_write():
                     self.backend.delete_rule("package.accept_keywords", r.atom, r.source_file)
                     self.notify(f"Removed keyword rule for {r.atom}")
+                    self.refresh_rules()
+
+        elif bid == "btn-lic-add":
+            self._open_rule_editor("package.license")
+
+        elif bid == "btn-lic-edit":
+            tbl = self.query_one("#lic-table", DataTable)
+            if 0 <= tbl.cursor_row < len(self._lic_rules):
+                r = self._lic_rules[tbl.cursor_row]
+                self._open_rule_editor("package.license", atom=r.atom, value=r.value)
+
+        elif bid == "btn-lic-del":
+            tbl = self.query_one("#lic-table", DataTable)
+            if 0 <= tbl.cursor_row < len(self._lic_rules):
+                r = self._lic_rules[tbl.cursor_row]
+                if self._ensure_priv_for_config_write():
+                    self.backend.delete_rule("package.license", r.atom, r.source_file)
+                    self.notify(f"Removed license rule for {r.atom}")
                     self.refresh_rules()
 
         elif bid == "btn-overlay-refresh":

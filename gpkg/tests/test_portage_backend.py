@@ -38,16 +38,17 @@ class TestParsers(unittest.TestCase):
 
     def test_parse_eix_output(self) -> None:
         raw = (
-            "app-editors/neovim\t0.10.2\t0.10.2\tVim fork\thttps://neovim.io\n"
-            "sys-apps/ripgrep\t14.1.1\t\tFast grep\thttps://github.com/BurntSushi/ripgrep\n"
+            "app-editors/neovim\t0.10.2\t0.10.2\tVim fork\thttps://neovim.io\tApache-2.0\n"
+            "www-client/google-chrome\t131.0\t\tChrome\thttps://google.com/chrome\tgoogle-chrome\n"
         )
         pkgs = parse_eix_output(raw, world_atoms={"app-editors/neovim"})
         self.assertEqual(len(pkgs), 2)
         self.assertEqual(pkgs[0].atom, "app-editors/neovim")
+        self.assertEqual(pkgs[0].license, "Apache-2.0")
         self.assertTrue(pkgs[0].is_installed)
         self.assertTrue(pkgs[0].in_world)
         self.assertFalse(pkgs[1].is_installed)
-        self.assertEqual(pkgs[1].latest_version, "14.1.1")
+        self.assertEqual(pkgs[1].license, "google-chrome")
 
     def test_parse_emerge_search_output(self) -> None:
         raw = """
@@ -71,6 +72,7 @@ Searching...
         pkgs = parse_emerge_search_output(raw, world_atoms={"app-editors/neovim"})
         self.assertEqual(len(pkgs), 2)
         self.assertEqual(pkgs[0].installed_version, "0.10.2")
+        self.assertEqual(pkgs[0].license, "Apache-2.0")
         self.assertTrue(pkgs[0].in_world)
         self.assertEqual(pkgs[1].installed_version, "")
         self.assertFalse(pkgs[1].is_installed)
@@ -126,6 +128,7 @@ class TestPortageRulesAndVdb(unittest.TestCase):
             (vdb_pkg / "USE").write_text("lua tui\n", encoding="utf-8")
             (vdb_pkg / "SLOT").write_text("0\n", encoding="utf-8")
             (vdb_pkg / "repository").write_text("gentoo\n", encoding="utf-8")
+            (vdb_pkg / "LICENSE").write_text("Apache-2.0\n", encoding="utf-8")
 
             dep_pkg = root / "vdb" / "dev-libs" / "libuv-1.48.0"
             dep_pkg.mkdir(parents=True)
@@ -140,12 +143,17 @@ class TestPortageRulesAndVdb(unittest.TestCase):
             (pdir / "package.accept_keywords").write_text(
                 "gui-wm/hyprland ~amd64\n", encoding="utf-8"
             )
+            (pdir / "package.license").mkdir(parents=True)
+            (pdir / "package.license" / "gpkg").write_text(
+                "www-client/google-chrome google-chrome\n", encoding="utf-8"
+            )
 
             backend = PortageBackend(world_file=world, vdb_dir=root / "vdb", portage_dir=pdir)
             world_pkgs = backend.list_installed(world_only=True)
             all_pkgs = backend.list_installed(world_only=False)
             self.assertEqual(len(world_pkgs), 1)
             self.assertEqual(world_pkgs[0].atom, "app-editors/neovim")
+            self.assertEqual(world_pkgs[0].license, "Apache-2.0")
             self.assertEqual(world_pkgs[0].use_flags, ("lua", "tui"))
             self.assertEqual(len(all_pkgs), 2)
 
@@ -156,6 +164,11 @@ class TestPortageRulesAndVdb(unittest.TestCase):
             kw_rules = backend.list_rules("package.accept_keywords")
             self.assertEqual(len(kw_rules), 1)
             self.assertEqual(backend.resolve_config_target("package.accept_keywords"), pdir / "package.accept_keywords")
+
+            lic_rules = backend.list_rules("package.license")
+            self.assertEqual(len(lic_rules), 1)
+            self.assertEqual(lic_rules[0].value, "google-chrome")
+            self.assertEqual(backend.resolve_config_target("package.license"), pdir / "package.license" / "gpkg")
 
 
 class TestPrivilegeAndCommands(unittest.TestCase):

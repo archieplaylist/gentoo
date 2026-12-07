@@ -12,13 +12,14 @@ from pathlib import Path
 from .models import CommandSpec, NewsItem, OverlayRepo, PackageInfo, PortageRule
 from .privilege import atomic_write_file
 
-# EIX custom format: category/name<TAB>latest<TAB>installed<TAB>description<TAB>homepage
+# EIX custom format: category/name<TAB>latest<TAB>installed<TAB>description<TAB>homepage<TAB>licenses
 EIX_FORMAT = (
     "<category>/<name>\t"
     "<bestversion:NAMEVERSION>\t"
     "<installedversions:NAMEVERSION>\t"
     "<description>\t"
-    "<homepage>\n"
+    "<homepage>\t"
+    "<licenses>\n"
 )
 
 _PF_VERSION_RE = re.compile(r"^(.+?)-(\d.*)$")
@@ -77,6 +78,7 @@ def parse_eix_output(raw: str, world_atoms: set[str] | None = None) -> list[Pack
         installed = parts[2].strip()
         desc = parts[3].strip()
         homepage = parts[4].strip() if len(parts) > 4 else ""
+        lic = parts[5].strip() if len(parts) > 5 else ""
         results.append(
             PackageInfo(
                 atom=atom,
@@ -84,6 +86,7 @@ def parse_eix_output(raw: str, world_atoms: set[str] | None = None) -> list[Pack
                 installed_version=installed,
                 description=desc,
                 homepage=homepage,
+                license=lic,
                 in_world=atom in world,
             )
         )
@@ -102,6 +105,7 @@ def parse_emerge_search_output(
     installed = ""
     desc = ""
     homepage = ""
+    lic = ""
 
     def flush() -> None:
         if atom:
@@ -112,6 +116,7 @@ def parse_emerge_search_output(
                     installed_version=installed,
                     description=desc,
                     homepage=homepage,
+                    license=lic,
                     in_world=atom in world,
                 )
             )
@@ -125,6 +130,7 @@ def parse_emerge_search_output(
             installed = ""
             desc = ""
             homepage = ""
+            lic = ""
             continue
         if not atom:
             continue
@@ -138,6 +144,8 @@ def parse_emerge_search_output(
             homepage = stripped.split(":", 1)[1].strip()
         elif stripped.startswith("Description:"):
             desc = stripped.split(":", 1)[1].strip()
+        elif stripped.startswith("License:"):
+            lic = stripped.split(":", 1)[1].strip()
 
     flush()
     return results
@@ -328,6 +336,7 @@ class PortageBackend:
                 homepage = self._read_vdb_field(pkg_dir, "HOMEPAGE")
                 slot = self._read_vdb_field(pkg_dir, "SLOT")
                 repo = self._read_vdb_field(pkg_dir, "repository")
+                lic = self._read_vdb_field(pkg_dir, "LICENSE")
                 use_raw = self._read_vdb_field(pkg_dir, "USE")
                 use_flags = tuple(use_raw.split()) if use_raw else ()
 
@@ -340,6 +349,7 @@ class PortageBackend:
                         homepage=homepage,
                         slot=slot,
                         repository=repo,
+                        license=lic,
                         use_flags=use_flags,
                         in_world=in_world,
                     )
@@ -611,6 +621,17 @@ class MockPortageBackend(PortageBackend):
                 homepage="https://hyprland.org/",
                 slot="0",
                 repository="guru",
+                license="BSD",
+            ),
+            PackageInfo(
+                atom="www-client/google-chrome",
+                latest_version="131.0.6778.85",
+                installed_version="",
+                description="The web browser from Google",
+                homepage="https://www.google.com/chrome",
+                slot="0",
+                repository="gentoo",
+                license="google-chrome",
             ),
         ]
         self._use_rules: list[PortageRule] = [
@@ -619,6 +640,9 @@ class MockPortageBackend(PortageBackend):
         ]
         self._keyword_rules: list[PortageRule] = [
             PortageRule("gui-wm/hyprland", "~amd64", "/etc/portage/package.accept_keywords/gpkg"),
+        ]
+        self._license_rules: list[PortageRule] = [
+            PortageRule("games-util/steam-launcher", "ValveSteamLicense", "/etc/portage/package.license/gaming"),
         ]
         self._overlays: list[OverlayRepo] = [
             OverlayRepo("gentoo", True, "https://anongit.gentoo.org/git/repo/gentoo.git", "Official Gentoo repository"),
@@ -655,20 +679,25 @@ class MockPortageBackend(PortageBackend):
             if p.is_installed and (not world_only or p.in_world)
         ]
 
-    def list_rules(self, subdir_name: str) -> list[PortageRule]:
+    def _mock_rule_list(self, subdir_name: str) -> list[PortageRule]:
         if subdir_name == "package.use":
-            return list(self._use_rules)
-        return list(self._keyword_rules)
+            return self._use_rules
+        if subdir_name == "package.license":
+            return self._license_rules
+        return self._keyword_rules
+
+    def list_rules(self, subdir_name: str) -> list[PortageRule]:
+        return list(self._mock_rule_list(subdir_name))
 
     def save_rule(self, subdir_name: str, atom: str, value: str) -> Path:
-        rules = self._use_rules if subdir_name == "package.use" else self._keyword_rules
+        rules = self._mock_rule_list(subdir_name)
         src = f"/etc/portage/{subdir_name}/gpkg"
         rules[:] = [r for r in rules if r.atom != atom]
         rules.append(PortageRule(atom, value, src))
         return Path(src)
 
     def delete_rule(self, subdir_name: str, atom: str, source_file: str = "") -> Path:
-        rules = self._use_rules if subdir_name == "package.use" else self._keyword_rules
+        rules = self._mock_rule_list(subdir_name)
         rules[:] = [r for r in rules if r.atom != atom]
         return Path(source_file or f"/etc/portage/{subdir_name}/gpkg")
 
