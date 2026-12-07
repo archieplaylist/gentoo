@@ -125,7 +125,7 @@ ${C_BOLD}================ Installation Plan Summary ================${C_RESET}
   Kernel / Boot   : ${KERNEL_TYPE} / ${BOOTLOADER}
   Identity        : host=${HOSTNAME} | tz=${TIMEZONE} | locale=${LOCALE} | user=${USERNAME} (${PRIV_ESC})
   Network / Audio : ${NETWORK_MANAGER} (ssh=${ENABLE_SSH}) | audio=${AUDIO_STACK}
-  Extras          : printing=${ENABLE_PRINTING} | gaming=${ENABLE_GAMING} | pkg_tui=${ENABLE_PKG_TUI}
+  Extras          : printing=${ENABLE_PRINTING} | gaming=${ENABLE_GAMING} | docker_rootless=${ENABLE_DOCKER_ROOTLESS} | flatpak=${ENABLE_FLATPAK} | pkg_tui=${ENABLE_PKG_TUI}
   Graphics / DE   : gpu=${effective_gpu} | de=${DESKTOP_ENV} | dm=${effective_dm}
   Log File        : ${LOG_FILE}
 ${C_BOLD}===========================================================${C_RESET}

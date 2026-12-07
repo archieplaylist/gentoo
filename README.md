@@ -22,10 +22,10 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
   - `gentoo-kernel-bin` or `gentoo-kernel` (compiled from source) with `sys-kernel/installkernel` + `dracut` initramfs.
   - Selectable **GRUB2** or **systemd-boot**.
 - **Desktop & Post-Base Stack**:
-  - Selectable DE: `KDE Plasma` (`plasma`), `GNOME` (`gnome`), `Xfce` (`xfce`), or `none` (minimal TTY).
+  - Selectable DE: `KDE Plasma` (`plasma`), `GNOME` (`gnome`), `Xfce` (`xfce`), or `none` (minimal TTY), with automatic CJK & emoji fonts (`media-fonts/noto-cjk`, `media-fonts/noto-emoji`) on desktop installs.
   - Automatic or custom Display Manager (`SDDM`, `GDM`, `LightDM`, `none`).
   - Auto-detected or manual `VIDEO_CARDS` (`amdgpu`, `intel`, `nvidia`, `nouveau`, `virtio`, `vmware`), PipeWire audio, NetworkManager/dhcpcd/iwd, microcode, and `sudo`/`doas`.
-  - Optional printing stack (`CUPS`, `Avahi`, `cups-browsed`, `Gutenprint`, `HPLIP`) and native multilib gaming stack (`steam-overlay`, `Steam`, 32-bit `Vulkan`/`Mesa`/`NVIDIA`, `GameMode`, `MangoHud`).
+  - Optional printing stack (`CUPS`, `Avahi`, `cups-browsed`, `Gutenprint`, `HPLIP`), native multilib gaming stack (`steam-overlay`, `Steam`, 32-bit `Vulkan`/`Mesa`/`NVIDIA`, `GameMode`, `MangoHud`), **Rootless Docker** (`docker`, `docker-compose`, `rootlesskit`, `slirp4netns`, `fuse-overlayfs`, `subuid`/`subgid`, OpenRC `supervise-daemon` or systemd user service), and **Flatpak + Flathub** (`ENABLE_FLATPAK`).
   - Optional **`gpkg` Package Manager TUI** (Python 3 + Textual in isolated `/opt/gpkg/venv` + `app-portage/eix`) for searching, installing, updating `@world`, managing USE flags, `~amd64` keywords, overlays, and Gentoo news.
 - **Safety & Resumability**:
   - `--dry-run` simulation mode (no disk or mount modifications).

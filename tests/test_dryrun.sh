@@ -30,6 +30,8 @@ assert_contains "${dry_output}" "Partition, encrypt & mount disk" "dry-run reach
 assert_contains "${dry_output}" "Download, verify & extract Stage3" "dry-run reaches step 03"
 assert_contains "${dry_output}" "Sync Portage tree, profile & @world" "dry-run reaches step 05 (chroot)"
 assert_contains "${dry_output}" "Install & configure UEFI bootloader" "dry-run reaches step 08 (bootloader)"
+assert_contains "${dry_output}" "media-fonts/noto-cjk" "dry-run installs CJK fonts for desktop"
+assert_contains "${dry_output}" "media-fonts/noto-emoji" "dry-run installs emoji fonts for desktop"
 assert_contains "${dry_output}" "Installing gpkg (Gentoo Package Manager TUI)" "dry-run includes gpkg installation step"
 assert_contains "${dry_output}" "Gentoo Linux Installation Complete!" "dry-run reaches step 11 (finalize)"
 

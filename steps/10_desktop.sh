@@ -20,6 +20,79 @@ EOF
     fi
 }
 
+# Pure generator: outputs /etc/profile.d/docker-rootless.sh content
+generate_docker_rootless_profile() {
+    cat <<'EOF'
+# Configure DOCKER_HOST for Rootless Docker (non-root users)
+if [ "$(id -u)" -ne 0 ]; then
+    export DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+fi
+EOF
+}
+
+# Pure generator: outputs /etc/init.d/docker-rootless OpenRC service script
+# Args: <username>
+generate_docker_rootless_openrc_service() {
+    local user="${1:-${USERNAME:-user}}"
+    cat <<EOF
+#!/sbin/openrc-run
+# Rootless Docker daemon managed by OpenRC supervise-daemon
+
+description="Rootless Docker Application Container Engine (${user})"
+supervisor="supervise-daemon"
+command="/usr/bin/dockerd-rootless.sh"
+command_user="${user}"
+supervise_daemon_args="--stdout /var/log/docker-rootless.log --stderr /var/log/docker-rootless.log"
+
+depend() {
+    need net
+    after elogind
+}
+
+start_pre() {
+    local uid home_dir runtime_dir
+    uid="\$(id -u "\${command_user}")"
+    home_dir="\$(getent passwd "\${command_user}" | cut -d: -f6)"
+    runtime_dir="/run/user/\${uid}"
+    checkpath -d -m 0700 -o "\${command_user}:\${command_user}" "\${runtime_dir}"
+    checkpath -f -m 0640 -o "\${command_user}:\${command_user}" /var/log/docker-rootless.log
+    export HOME="\${home_dir}"
+    export XDG_RUNTIME_DIR="\${runtime_dir}"
+    export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+}
+EOF
+}
+
+# Pure generator: outputs systemd user unit for Rootless Docker
+generate_docker_rootless_systemd_unit() {
+    cat <<'EOF'
+[Unit]
+Description=Docker Application Container Engine (Rootless)
+Documentation=https://docs.docker.com/go/rootless/
+
+[Service]
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/dockerd-rootless.sh
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutSec=0
+RestartSec=2
+Restart=always
+StartLimitBurst=3
+StartLimitInterval=60s
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+Type=notify
+NotifyAccess=all
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
 step_10_desktop() {
     # 1. GPU drivers
     local effective_gpu="${GPU_DRIVER}"
@@ -67,8 +140,12 @@ step_10_desktop() {
     esac
 
     if (( ${#de_pkgs[@]} > 0 )); then
-        log_info "Installing desktop environment (${DESKTOP_ENV}): ${de_pkgs[*]}"
+        de_pkgs+=(media-fonts/noto-cjk media-fonts/noto-emoji)
+        log_info "Installing desktop environment (${DESKTOP_ENV}) and CJK/emoji fonts: ${de_pkgs[*]}"
         run_cmd emerge --noreplace "${de_pkgs[@]}"
+        if [[ "${DRY_RUN}" -eq 1 ]] || command -v fc-cache >/dev/null 2>&1; then
+            run_cmd fc-cache -fv || true
+        fi
     fi
 
     # 3. Display Manager
@@ -138,7 +215,59 @@ EOF
         fi
     fi
 
-    # 5. Extra user-requested packages
+    # 5. Optional Rootless Docker stack
+    if [[ "${ENABLE_DOCKER_ROOTLESS:-no}" == "yes" ]]; then
+        log_info "Installing & configuring Rootless Docker for user '${USERNAME}'..."
+        run_cmd emerge --noreplace \
+            app-containers/docker \
+            app-containers/docker-cli \
+            app-containers/docker-compose \
+            sys-apps/rootlesskit \
+            app-containers/slirp4netns \
+            sys-fs/fuse-overlayfs
+
+        # Allocate subordinate UID/GID ranges required by rootlesskit/newuidmap
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+            log_info "[DRY-RUN] Configure /etc/subuid and /etc/subgid (100000:65536) for ${USERNAME}"
+        else
+            if ! grep -q "^${USERNAME}:" /etc/subuid 2>/dev/null || ! grep -q "^${USERNAME}:" /etc/subgid 2>/dev/null; then
+                run_cmd usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "${USERNAME}"
+            fi
+        fi
+
+        local docker_profile
+        docker_profile="$(generate_docker_rootless_profile)"
+        write_target_file "/etc/profile.d/docker-rootless.sh" "${docker_profile}" 0644
+
+        if [[ "${INIT_SYSTEM}" == "systemd" ]]; then
+            local user_unit_dir="/home/${USERNAME}/.config/systemd/user"
+            local docker_unit
+            docker_unit="$(generate_docker_rootless_systemd_unit)"
+            write_target_file "${user_unit_dir}/docker.service" "${docker_unit}" 0644
+            if [[ "${DRY_RUN}" -eq 1 ]]; then
+                log_info "[DRY-RUN] Enable systemd user service docker.service and lingering for ${USERNAME}"
+            else
+                mkdir -p "${user_unit_dir}/default.target.wants"
+                ln -sf "../docker.service" "${user_unit_dir}/default.target.wants/docker.service"
+                chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.config"
+                write_target_file "/var/lib/systemd/linger/${USERNAME}" "" 0644
+            fi
+        else
+            local openrc_svc
+            openrc_svc="$(generate_docker_rootless_openrc_service "${USERNAME}")"
+            write_target_file "/etc/init.d/docker-rootless" "${openrc_svc}" 0755
+            enable_service "docker-rootless" "default"
+        fi
+    fi
+
+    # 6. Optional Flatpak + Flathub remote
+    if [[ "${ENABLE_FLATPAK:-no}" == "yes" ]]; then
+        log_info "Installing Flatpak and configuring Flathub remote..."
+        run_cmd emerge --noreplace sys-apps/flatpak
+        run_cmd flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    fi
+
+    # 7. Extra user-requested packages
     if [[ -n "${EXTRA_PACKAGES:-}" ]]; then
         local -a extra_arr=()
         read -r -a extra_arr <<< "${EXTRA_PACKAGES}"
@@ -148,7 +277,7 @@ EOF
         fi
     fi
 
-    # 6. Optional gpkg Package Manager TUI (/opt/gpkg/venv + /usr/local/bin/gpkg + eix)
+    # 8. Optional gpkg Package Manager TUI (/opt/gpkg/venv + /usr/local/bin/gpkg + eix)
     if [[ "${ENABLE_PKG_TUI:-yes}" == "yes" ]]; then
         log_info "Installing gpkg (Gentoo Package Manager TUI) and eix..."
         local gpkg_installer="${CHROOT_WORKDIR:-/var/lib/gentoo-installer}/gpkg/install.sh"

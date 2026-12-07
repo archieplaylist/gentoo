@@ -150,3 +150,16 @@ assert_eq "none"    "$(resolve_display_manager none auto)"   "auto DM for none"
 assert_eq "sddm"    "$(resolve_display_manager plasma auto)" "auto DM for plasma"
 assert_eq "gdm"     "$(resolve_display_manager gnome auto)"  "auto DM for gnome"
 assert_eq "lightdm" "$(resolve_display_manager xfce auto)"   "auto DM for xfce"
+
+# 11. Rootless Docker generators
+docker_prof="$(generate_docker_rootless_profile)"
+assert_contains "${docker_prof}" 'export DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"' "docker-rootless profile exports DOCKER_HOST"
+
+docker_openrc="$(generate_docker_rootless_openrc_service "mario")"
+assert_contains "${docker_openrc}" 'supervisor="supervise-daemon"' "OpenRC docker-rootless uses supervise-daemon"
+assert_contains "${docker_openrc}" 'command_user="mario"' "OpenRC docker-rootless runs as target user"
+assert_contains "${docker_openrc}" 'command="/usr/bin/dockerd-rootless.sh"' "OpenRC docker-rootless runs dockerd-rootless.sh"
+
+docker_systemd="$(generate_docker_rootless_systemd_unit)"
+assert_contains "${docker_systemd}" "ExecStart=/usr/bin/dockerd-rootless.sh" "systemd docker-rootless unit starts dockerd-rootless.sh"
+assert_contains "${docker_systemd}" "WantedBy=default.target" "systemd docker-rootless unit wanted by default.target"

@@ -34,6 +34,8 @@ readonly -a CONFIG_KEYS=(
     ENABLE_SSH
     ENABLE_PRINTING
     ENABLE_GAMING
+    ENABLE_DOCKER_ROOTLESS
+    ENABLE_FLATPAK
     ENABLE_PKG_TUI
     AUDIO_STACK
     GPU_DRIVER
@@ -73,6 +75,8 @@ init_default_config() {
     : "${ENABLE_SSH:="no"}"
     : "${ENABLE_PRINTING:="no"}"
     : "${ENABLE_GAMING:="no"}"
+    : "${ENABLE_DOCKER_ROOTLESS:="no"}"
+    : "${ENABLE_FLATPAK:="no"}"
     : "${ENABLE_PKG_TUI:="yes"}"
     : "${AUDIO_STACK:="pipewire"}"
     : "${GPU_DRIVER:="auto"}"
@@ -183,6 +187,8 @@ NETWORK_MANAGER="${NETWORK_MANAGER}"
 ENABLE_SSH="${ENABLE_SSH}"
 ENABLE_PRINTING="${ENABLE_PRINTING}"
 ENABLE_GAMING="${ENABLE_GAMING}"
+ENABLE_DOCKER_ROOTLESS="${ENABLE_DOCKER_ROOTLESS}"
+ENABLE_FLATPAK="${ENABLE_FLATPAK}"
 ENABLE_PKG_TUI="${ENABLE_PKG_TUI}"
 AUDIO_STACK="${AUDIO_STACK}"
 GPU_DRIVER="${GPU_DRIVER}"
@@ -376,6 +382,16 @@ validate_config() {
     case "${ENABLE_GAMING:-}" in
         yes|no) ;;
         *) _add_err "Invalid ENABLE_GAMING '${ENABLE_GAMING:-}'. Expected: yes | no." ;;
+    esac
+
+    case "${ENABLE_DOCKER_ROOTLESS:-}" in
+        yes|no) ;;
+        *) _add_err "Invalid ENABLE_DOCKER_ROOTLESS '${ENABLE_DOCKER_ROOTLESS:-}'. Expected: yes | no." ;;
+    esac
+
+    case "${ENABLE_FLATPAK:-}" in
+        yes|no) ;;
+        *) _add_err "Invalid ENABLE_FLATPAK '${ENABLE_FLATPAK:-}'. Expected: yes | no." ;;
     esac
 
     case "${ENABLE_PKG_TUI:-}" in

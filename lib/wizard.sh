@@ -158,6 +158,18 @@ No disks will be modified until you review the full summary and confirm."
         ENABLE_GAMING="no"
     fi
 
+    if tui_yesno "Rootless Docker" "Install & configure Rootless Docker (docker, docker-compose, rootlesskit, slirp4netns, fuse-overlayfs)?" "no"; then
+        ENABLE_DOCKER_ROOTLESS="yes"
+    else
+        ENABLE_DOCKER_ROOTLESS="no"
+    fi
+
+    if tui_yesno "Flatpak + Flathub" "Install Flatpak (sys-apps/flatpak) and automatically add the Flathub remote?" "no"; then
+        ENABLE_FLATPAK="yes"
+    else
+        ENABLE_FLATPAK="no"
+    fi
+
     if tui_yesno "Package Manager TUI (gpkg)" "Install gpkg (Gentoo Textual Package Manager TUI + eix) for managing packages, updates, USE flags, and overlays?" "yes"; then
         ENABLE_PKG_TUI="yes"
     else

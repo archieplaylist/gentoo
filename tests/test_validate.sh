@@ -145,3 +145,27 @@ load_config_file "${REPO_DIR}/config/example.conf"
 DISPLAY_MANAGER="greetd"
 assert_fail "reject removed DISPLAY_MANAGER=greetd" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "Expected: auto | sddm | gdm | lightdm | none." "removed greetd error"
+
+# 13. ENABLE_DOCKER_ROOTLESS validation & work.conf check
+load_config_file "${REPO_DIR}/config/example.conf"
+assert_eq "no" "${ENABLE_DOCKER_ROOTLESS}" "example.conf defaults ENABLE_DOCKER_ROOTLESS=no"
+ENABLE_DOCKER_ROOTLESS="yes"
+assert_ok "accept ENABLE_DOCKER_ROOTLESS=yes" validate_config
+ENABLE_DOCKER_ROOTLESS="invalid"
+assert_fail "reject invalid ENABLE_DOCKER_ROOTLESS=invalid" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ENABLE_DOCKER_ROOTLESS" "invalid ENABLE_DOCKER_ROOTLESS error"
+
+assert_ok "load config/work.conf" load_config_file "${REPO_DIR}/config/work.conf"
+assert_ok "validate config/work.conf" validate_config
+assert_eq "0" "${#VALIDATION_ERRORS[@]}" "work.conf has 0 validation errors"
+assert_eq "yes" "${ENABLE_DOCKER_ROOTLESS}" "work.conf enables rootless docker"
+assert_eq "yes" "${ENABLE_FLATPAK}" "work.conf enables flatpak"
+
+# 14. ENABLE_FLATPAK validation
+load_config_file "${REPO_DIR}/config/example.conf"
+assert_eq "no" "${ENABLE_FLATPAK}" "example.conf defaults ENABLE_FLATPAK=no"
+ENABLE_FLATPAK="yes"
+assert_ok "accept ENABLE_FLATPAK=yes" validate_config
+ENABLE_FLATPAK="invalid"
+assert_fail "reject invalid ENABLE_FLATPAK=invalid" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ENABLE_FLATPAK" "invalid ENABLE_FLATPAK error"
