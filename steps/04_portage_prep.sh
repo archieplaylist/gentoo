@@ -25,7 +25,7 @@ generate_make_conf() {
     if [[ "${ENABLE_PRINTING:-no}" == "yes" ]]; then
         use_flags+=(cups zeroconf)
     fi
-    if [[ "${DESKTOP_ENV}" == "kde" || "${DESKTOP_ENV}" == "gnome" || "${DESKTOP_ENV}" == "hyprland" || "${DESKTOP_ENV}" == "sway" ]]; then
+    if [[ "${DESKTOP_ENV}" == "plasma" || "${DESKTOP_ENV}" == "gnome" ]]; then
         use_flags+=(wayland)
     fi
     if [[ "${INIT_SYSTEM}" == "systemd" ]]; then

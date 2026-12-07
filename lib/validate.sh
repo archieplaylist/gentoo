@@ -253,12 +253,11 @@ resolve_display_manager() {
         return 0
     fi
     case "${de}" in
-        none)          printf 'none' ;;
-        kde)           printf 'sddm' ;;
-        gnome)         printf 'gdm' ;;
-        hyprland|sway) printf 'greetd' ;;
-        xfce)          printf 'lightdm' ;;
-        *)             printf 'none' ;;
+        none)   printf 'none' ;;
+        plasma) printf 'sddm' ;;
+        gnome)  printf 'gdm' ;;
+        xfce)   printf 'lightdm' ;;
+        *)      printf 'none' ;;
     esac
 }
 
@@ -395,13 +394,13 @@ validate_config() {
     esac
 
     case "${DESKTOP_ENV:-}" in
-        none|kde|gnome|hyprland|sway|xfce) ;;
-        *) _add_err "Invalid DESKTOP_ENV '${DESKTOP_ENV:-}'. Expected: none | kde | gnome | hyprland | sway | xfce." ;;
+        none|plasma|gnome|xfce) ;;
+        *) _add_err "Invalid DESKTOP_ENV '${DESKTOP_ENV:-}'. Expected: none | plasma | gnome | xfce." ;;
     esac
 
     case "${DISPLAY_MANAGER:-}" in
-        auto|sddm|gdm|greetd|lightdm|none) ;;
-        *) _add_err "Invalid DISPLAY_MANAGER '${DISPLAY_MANAGER:-}'." ;;
+        auto|sddm|gdm|lightdm|none) ;;
+        *) _add_err "Invalid DISPLAY_MANAGER '${DISPLAY_MANAGER:-}'. Expected: auto | sddm | gdm | lightdm | none." ;;
     esac
 
     # --- Gentoo Compatibility Matrix Guardrails ---

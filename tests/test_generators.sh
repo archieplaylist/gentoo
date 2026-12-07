@@ -144,3 +144,9 @@ AUDIO_STACK="none"
 gpu_use_amd="$(generate_gaming_package_use "amdgpu")"
 assert_not_contains "${gpu_use_amd}" "nvidia-drivers" "gaming package.use omits nvidia for amdgpu"
 assert_not_contains "${gpu_use_amd}" "pipewire" "gaming package.use omits pipewire when AUDIO_STACK=none"
+
+# 10. Display manager auto-resolution for supported DEs
+assert_eq "none"    "$(resolve_display_manager none auto)"   "auto DM for none"
+assert_eq "sddm"    "$(resolve_display_manager plasma auto)" "auto DM for plasma"
+assert_eq "gdm"     "$(resolve_display_manager gnome auto)"  "auto DM for gnome"
+assert_eq "lightdm" "$(resolve_display_manager xfce auto)"   "auto DM for xfce"

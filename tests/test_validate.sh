@@ -61,7 +61,7 @@ load_config_file "${REPO_DIR}/config/example.conf"
 LIBC="musl"
 INIT_SYSTEM="openrc"
 STAGE3_VARIANT="minimal"
-DESKTOP_ENV="sway"
+DESKTOP_ENV="xfce"
 BOOTLOADER="grub"
 GPU_DRIVER="nvidia"
 assert_fail "reject nvidia + musl" validate_config
@@ -126,3 +126,22 @@ assert_ok "accept ENABLE_PKG_TUI=no" validate_config
 ENABLE_PKG_TUI="maybe"
 assert_fail "reject invalid ENABLE_PKG_TUI=maybe" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ENABLE_PKG_TUI" "invalid ENABLE_PKG_TUI error"
+
+# 12. Desktop Environment & Display Manager allowlist (none | plasma | gnome | xfce)
+for allowed_de in none plasma gnome xfce; do
+    load_config_file "${REPO_DIR}/config/example.conf"
+    DESKTOP_ENV="${allowed_de}"
+    assert_ok "accept DESKTOP_ENV=${allowed_de}" validate_config
+done
+
+for excluded_de in kde hyprland sway; do
+    load_config_file "${REPO_DIR}/config/example.conf"
+    DESKTOP_ENV="${excluded_de}"
+    assert_fail "reject excluded DESKTOP_ENV=${excluded_de}" validate_config
+    assert_contains "${VALIDATION_ERRORS[*]}" "Expected: none | plasma | gnome | xfce." "excluded DESKTOP_ENV=${excluded_de} error"
+done
+
+load_config_file "${REPO_DIR}/config/example.conf"
+DISPLAY_MANAGER="greetd"
+assert_fail "reject removed DISPLAY_MANAGER=greetd" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Expected: auto | sddm | gdm | lightdm | none." "removed greetd error"

@@ -185,23 +185,19 @@ No disks will be modified until you review the full summary and confirm."
     GPU_DRIVER="$(tui_menu "GPU Driver" "Select graphics driver (VIDEO_CARDS):" "${gpu_items[@]}")"
 
     local de_items=(
-        "none"     "Minimal TTY only (no desktop environment)"
-        "kde"      "KDE Plasma Desktop (Wayland/X11 + SDDM)"
-        "hyprland" "Hyprland Wayland Compositor (+ Waybar, greetd)"
-        "sway"     "Sway Wayland Compositor (+ Waybar, greetd)"
-        "xfce"     "Xfce4 Lightweight Desktop (+ LightDM)"
+        "none"   "Minimal TTY only (no desktop environment)"
+        "plasma" "KDE Plasma Desktop (Wayland/X11 + SDDM)"
+        "xfce"   "Xfce4 Lightweight Desktop (+ LightDM)"
     )
     if [[ "${INIT_SYSTEM}" == "systemd" ]]; then
         de_items=(
-            "none"     "Minimal TTY only (no desktop environment)"
-            "kde"      "KDE Plasma Desktop (Wayland/X11 + SDDM)"
-            "gnome"    "GNOME Desktop (Wayland + GDM)"
-            "hyprland" "Hyprland Wayland Compositor (+ Waybar, greetd)"
-            "sway"     "Sway Wayland Compositor (+ Waybar, greetd)"
-            "xfce"     "Xfce4 Lightweight Desktop (+ LightDM)"
+            "none"   "Minimal TTY only (no desktop environment)"
+            "plasma" "KDE Plasma Desktop (Wayland/X11 + SDDM)"
+            "gnome"  "GNOME Desktop (Wayland + GDM)"
+            "xfce"   "Xfce4 Lightweight Desktop (+ LightDM)"
         )
     fi
-    DESKTOP_ENV="$(tui_menu "Desktop Environment / WM" "Choose desktop environment or window manager:" "${de_items[@]}")"
+    DESKTOP_ENV="$(tui_menu "Desktop Environment" "Choose desktop environment:" "${de_items[@]}")"
 
     if [[ "${DESKTOP_ENV}" != "none" ]]; then
         local auto_dm
@@ -210,7 +206,6 @@ No disks will be modified until you review the full summary and confirm."
             "auto"    "Automatic for ${DESKTOP_ENV} (${auto_dm})" \
             "sddm"    "SDDM (Qt/Wayland/X11)" \
             "gdm"     "GDM (GNOME Display Manager)" \
-            "greetd"  "greetd + tuigreet (minimal TUI greeter)" \
             "lightdm" "LightDM (lightweight GTK greeter)" \
             "none"    "None (start manually from TTY)")"
     else

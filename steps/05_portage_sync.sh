@@ -36,10 +36,9 @@ resolve_eselect_profile_pattern() {
     [[ "${INIT_SYSTEM}" == "systemd" ]] && suffix="/systemd"
 
     case "${DESKTOP_ENV}" in
-        kde)   printf '%s/desktop/plasma%s' "${base}" "${suffix}" ;;
-        gnome) printf '%s/desktop/gnome%s' "${base}" "${suffix}" ;;
-        hyprland|sway|xfce)
-               printf '%s/desktop%s' "${base}" "${suffix}" ;;
+        plasma) printf '%s/desktop/plasma%s' "${base}" "${suffix}" ;;
+        gnome)  printf '%s/desktop/gnome%s' "${base}" "${suffix}" ;;
+        xfce)   printf '%s/desktop%s' "${base}" "${suffix}" ;;
         *)
             if [[ "${STAGE3_VARIANT}" == "desktop" ]]; then
                 printf '%s/desktop%s' "${base}" "${suffix}"

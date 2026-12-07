@@ -22,8 +22,8 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
   - `gentoo-kernel-bin` or `gentoo-kernel` (compiled from source) with `sys-kernel/installkernel` + `dracut` initramfs.
   - Selectable **GRUB2** or **systemd-boot**.
 - **Desktop & Post-Base Stack**:
-  - Selectable DE/WM: `KDE Plasma`, `GNOME`, `Hyprland`, `Sway`, `Xfce`, or `none` (minimal TTY).
-  - Automatic or custom Display Manager (`SDDM`, `GDM`, `greetd + tuigreet`, `LightDM`, `none`).
+  - Selectable DE: `KDE Plasma` (`plasma`), `GNOME` (`gnome`), `Xfce` (`xfce`), or `none` (minimal TTY).
+  - Automatic or custom Display Manager (`SDDM`, `GDM`, `LightDM`, `none`).
   - Auto-detected or manual `VIDEO_CARDS` (`amdgpu`, `intel`, `nvidia`, `nouveau`, `virtio`, `vmware`), PipeWire audio, NetworkManager/dhcpcd/iwd, microcode, and `sudo`/`doas`.
   - Optional printing stack (`CUPS`, `Avahi`, `cups-browsed`, `Gutenprint`, `HPLIP`) and native multilib gaming stack (`steam-overlay`, `Steam`, 32-bit `Vulkan`/`Mesa`/`NVIDIA`, `GameMode`, `MangoHud`).
   - Optional **`gpkg` Package Manager TUI** (Python 3 + Textual in isolated `/opt/gpkg/venv` + `app-portage/eix`) for searching, installing, updating `@world`, managing USE flags, `~amd64` keywords, overlays, and Gentoo news.
