@@ -15,7 +15,7 @@ from .privilege import atomic_write_file
 # EIX custom format: category/name<TAB>latest<TAB>installed<TAB>description<TAB>homepage<TAB>licenses
 EIX_FORMAT = (
     "<category>/<name>\t"
-    "<bestversion:NAMEVERSION>\t"
+    "<bestversion*:NAMEVERSION>\t"
     "<installedversions:NAMEVERSION>\t"
     "<description>\t"
     "<homepage>\t"
@@ -203,6 +203,19 @@ def remove_portage_rule_text(existing_text: str, atom: str) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
+def parse_license_groups(raw: str) -> list[str]:
+    """Parse /var/db/repos/gentoo/profiles/license_groups into ['@GROUP', ...]."""
+    groups: list[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split(None, 1)
+        if parts:
+            groups.append(f"@{parts[0]}")
+    return groups
+
+
 def parse_eselect_news_list(raw: str) -> list[NewsItem]:
     """Parse output of `eselect --brief news list` or `eselect news list`."""
     items: list[NewsItem] = []
@@ -252,10 +265,12 @@ class PortageBackend:
         world_file: Path = Path("/var/lib/portage/world"),
         vdb_dir: Path = Path("/var/db/pkg"),
         portage_dir: Path = Path("/etc/portage"),
+        repos_dir: Path = Path("/var/db/repos"),
     ) -> None:
         self.world_file = world_file
         self.vdb_dir = vdb_dir
         self.portage_dir = portage_dir
+        self.repos_dir = repos_dir
 
     @property
     def is_demo(self) -> bool:
@@ -272,8 +287,8 @@ class PortageBackend:
         except OSError:
             return set()
 
-    def search(self, query: str) -> list[PackageInfo]:
-        """Search packages using eix (fast path) with fallback to emerge --search."""
+    def search(self, query: str, *, search_desc: bool = False) -> list[PackageInfo]:
+        """Search packages using eix (fast path) with automatic fallback to emerge --search."""
         query = query.strip()
         if not query:
             return []
@@ -282,19 +297,30 @@ class PortageBackend:
         if self.has_eix():
             env = os.environ.copy()
             env["EIX_LIMIT"] = "150"
+            eix_cmd = ["eix", "--nocolor", "--pure-packages", "--format", EIX_FORMAT]
+            if search_desc:
+                eix_cmd.append("-S")
+            elif "/" in query:
+                eix_cmd.append("-A")
+            eix_cmd.append(query)
+
             proc = subprocess.run(
-                ["eix", "--nocolor", "--pure-packages", "--format", EIX_FORMAT, query],
+                eix_cmd,
                 capture_output=True,
                 text=True,
                 env=env,
                 check=False,
             )
-            if proc.returncode in (0, 1):
-                return parse_eix_output(proc.stdout, world_atoms=world)
+            if proc.returncode == 0:
+                parsed = parse_eix_output(proc.stdout, world_atoms=world)
+                if parsed:
+                    return parsed
 
+        # Fallback to live Portage search (works even if eix cache is stale or missing)
         if shutil.which("emerge"):
+            emerge_flag = "--searchdesc" if search_desc else "--search"
             proc = subprocess.run(
-                ["emerge", "--color=n", "--search", query],
+                ["emerge", "--color=n", emerge_flag, query],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -303,6 +329,42 @@ class PortageBackend:
                 return parse_emerge_search_output(proc.stdout, world_atoms=world)
 
         return []
+
+    def list_available_licenses(self) -> list[str]:
+        """Auto-discover Gentoo license groups and individual licenses from Portage repos."""
+        groups: set[str] = {"*", "@FREE", "@BINARY-REDISTRIBUTABLE", "@EULA"}
+        individual: set[str] = set()
+
+        repo_roots: list[Path] = []
+        if self.repos_dir.is_dir():
+            try:
+                repo_roots.extend(sorted(p for p in self.repos_dir.iterdir() if p.is_dir()))
+            except OSError:
+                pass
+        legacy_portage = Path("/usr/portage")
+        if legacy_portage.is_dir():
+            repo_roots.append(legacy_portage)
+
+        for repo in repo_roots:
+            lg_file = repo / "profiles" / "license_groups"
+            if lg_file.is_file():
+                try:
+                    groups.update(
+                        parse_license_groups(lg_file.read_text(encoding="utf-8", errors="replace"))
+                    )
+                except OSError:
+                    pass
+            lic_dir = repo / "licenses"
+            if lic_dir.is_dir():
+                try:
+                    for entry in lic_dir.iterdir():
+                        if entry.is_file() and not entry.name.startswith("."):
+                            individual.add(entry.name)
+                except OSError:
+                    pass
+
+        ordered_groups = ["*"] + sorted(g for g in groups if g != "*")
+        return ordered_groups + sorted(individual, key=str.lower)
 
     def list_installed(self, world_only: bool = True) -> list[PackageInfo]:
         """List installed packages by scanning /var/db/pkg (no root required)."""
@@ -662,14 +724,33 @@ class MockPortageBackend(PortageBackend):
     def has_eix(self) -> bool:
         return True
 
-    def search(self, query: str) -> list[PackageInfo]:
+    def search(self, query: str, *, search_desc: bool = False) -> list[PackageInfo]:
         q = query.strip().lower()
         if not q:
             return list(self._packages)
         return [
             p
             for p in self._packages
-            if q in p.atom.lower() or q in p.description.lower()
+            if q in p.atom.lower() or (search_desc and q in p.description.lower()) or q in p.description.lower()
+        ]
+
+    def list_available_licenses(self) -> list[str]:
+        return [
+            "*",
+            "@BINARY-REDISTRIBUTABLE",
+            "@EULA",
+            "@FREE",
+            "@OSI-APPROVED",
+            "Apache-2.0",
+            "BSD",
+            "GPL-2",
+            "GPL-3",
+            "MIT",
+            "MS-vscode-EULA",
+            "NVIDIA-r2",
+            "Spotify",
+            "ValveSteamLicense",
+            "google-chrome",
         ]
 
     def list_installed(self, world_only: bool = True) -> list[PackageInfo]:

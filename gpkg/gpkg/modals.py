@@ -10,7 +10,7 @@ from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, RichLog, Static
+from textual.widgets import Button, Input, Label, OptionList, RichLog, Static
 
 from .models import CommandSpec
 from .privilege import (
@@ -284,6 +284,80 @@ class RuleEditorModal(ModalScreen[tuple[str, str] | None]):
         if event.button.id == "btn-save":
             atom = self.query_one("#rule-atom", Input).value.strip()
             value = self.query_one("#rule-value", Input).value.strip()
+            if atom and value:
+                self.dismiss((atom, value))
+                return
+        self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class LicensePickerModal(ModalScreen[tuple[str, str] | None]):
+    """Modal for editing package.license with a filterable auto-list of Gentoo licenses."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(
+        self,
+        available_licenses: list[str],
+        *,
+        atom: str = "",
+        value: str = "",
+    ) -> None:
+        super().__init__()
+        self._all_licenses = available_licenses
+        self._filtered_licenses = list(available_licenses)
+        self._atom = atom
+        self._value = value
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal-card"):
+            yield Label("Edit package.license Rule (Pick from Auto-List)", classes="modal-title")
+            yield Label("Package atom (e.g., app-editors/vscode or */*):")
+            yield Input(value=self._atom, placeholder="category/package or */*", id="lic-atom")
+            yield Label("Accepted licenses (click items below to add/toggle, or type directly):")
+            yield Input(value=self._value, placeholder="e.g., @EULA google-chrome or *", id="lic-value")
+            yield Input(placeholder="Filter Gentoo licenses (e.g., EULA, chrome, nvidia, vscode)...", id="lic-filter")
+            yield OptionList(*self._filtered_licenses[:200], id="lic-list", classes="log-box")
+            with Horizontal(classes="modal-buttons"):
+                yield Button("Clear Licenses", id="btn-clear", variant="default")
+                yield Button("Cancel", id="btn-cancel", variant="default")
+                yield Button("Save", id="btn-save", variant="primary")
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id != "lic-filter":
+            return
+        q = event.value.strip().lower()
+        self._filtered_licenses = [
+            lic for lic in self._all_licenses if not q or q in lic.lower()
+        ]
+        opt_list = self.query_one("#lic-list", OptionList)
+        opt_list.clear_options()
+        opt_list.add_options(self._filtered_licenses[:200])
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        chosen = str(event.option.prompt).strip()
+        val_input = self.query_one("#lic-value", Input)
+        current = val_input.value.split()
+        if chosen == "*":
+            val_input.value = "*"
+            return
+        # Remove '*' if user is picking specific licenses
+        current = [tok for tok in current if tok != "*"]
+        if chosen in current:
+            current.remove(chosen)
+        else:
+            current.append(chosen)
+        val_input.value = " ".join(current)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn-clear":
+            self.query_one("#lic-value", Input).value = ""
+            return
+        if event.button.id == "btn-save":
+            atom = self.query_one("#lic-atom", Input).value.strip()
+            value = self.query_one("#lic-value", Input).value.strip()
             if atom and value:
                 self.dismiss((atom, value))
                 return

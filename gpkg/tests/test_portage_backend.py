@@ -17,6 +17,7 @@ from gpkg.portage_backend import (
     parse_emerge_search_output,
     parse_eselect_news_list,
     parse_eselect_repo_list,
+    parse_license_groups,
     parse_portage_rules,
     parse_world_file,
     remove_portage_rule_text,
@@ -101,6 +102,26 @@ Searching...
         self.assertEqual(repos[1].name, "guru")
         self.assertFalse(repos[2].enabled)
         self.assertIn("steam-overlay", repos[2].source)
+
+    def test_parse_license_groups_and_discover_licenses(self) -> None:
+        raw = "# comment\nFREE GPL-2 MIT\nEULA MS-vscode-EULA\n"
+        self.assertEqual(parse_license_groups(raw), ["@FREE", "@EULA"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repos = Path(tmp) / "repos"
+            gentoo = repos / "gentoo"
+            (gentoo / "profiles").mkdir(parents=True)
+            (gentoo / "licenses").mkdir(parents=True)
+            (gentoo / "profiles" / "license_groups").write_text(raw, encoding="utf-8")
+            (gentoo / "licenses" / "MS-vscode-EULA").write_text("EULA\n", encoding="utf-8")
+            (gentoo / "licenses" / "google-chrome").write_text("EULA\n", encoding="utf-8")
+
+            backend = PortageBackend(repos_dir=repos)
+            licenses = backend.list_available_licenses()
+            self.assertEqual(licenses[0], "*")
+            self.assertIn("@EULA", licenses)
+            self.assertIn("MS-vscode-EULA", licenses)
+            self.assertIn("google-chrome", licenses)
 
 
 class TestPortageRulesAndVdb(unittest.TestCase):

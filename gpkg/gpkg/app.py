@@ -27,6 +27,7 @@ from textual.widgets import (
 from . import __version__
 from .modals import (
     CommandRunnerModal,
+    LicensePickerModal,
     NewsReaderModal,
     PretendConfirmModal,
     RuleEditorModal,
@@ -87,9 +88,10 @@ class GpkgApp(App[None]):
             with TabPane("1 Search", id="tab-search"):
                 with Horizontal(classes="toolbar"):
                     yield Input(
-                        placeholder="Search Gentoo packages (e.g., neovim, firefox, ripgrep)...",
+                        placeholder="Search Gentoo packages (e.g., vscode, neovim, firefox)...",
                         id="search-input",
                     )
+                    yield Checkbox("Descriptions", value=False, id="chk-search-desc")
                     yield Button("Search", id="btn-search", variant="primary")
                 with Horizontal(classes="split-pane"):
                     yield DataTable(id="search-table", cursor_type="row", classes="table-pane")
@@ -317,8 +319,9 @@ class GpkgApp(App[None]):
 
     @work(exclusive=True, thread=True)
     def run_search(self, query: str) -> None:
+        search_desc = self.query_one("#chk-search-desc", Checkbox).value
         self.call_from_thread(self.set_status, f"Searching for '{query}'...")
-        results = self.backend.search(query)
+        results = self.backend.search(query, search_desc=search_desc)
         self.call_from_thread(self._populate_search_table, results, query)
 
     def _populate_search_table(self, results: list[PackageInfo], query: str) -> None:
@@ -452,23 +455,6 @@ class GpkgApp(App[None]):
             lic_tbl.add_row(r.atom, r.value, Path(r.source_file).name if r.source_file else "gpkg", key=str(idx))
 
     def _open_rule_editor(self, subdir: str, atom: str = "", value: str = "") -> None:
-        if subdir == "package.use":
-            title = "Edit package.use Rule"
-            label = "USE flags (space-separated, e.g., wayland -X):"
-            placeholder = "wayland vulkan"
-        elif subdir == "package.license":
-            title = "Edit package.license Rule"
-            label = "Accepted licenses (e.g., google-chrome, ValveSteamLicense, or *):"
-            placeholder = "*"
-            if not value:
-                value = "*"
-        else:
-            title = "Edit package.accept_keywords Rule"
-            label = "Keywords (e.g., ~amd64):"
-            placeholder = detect_default_keyword()
-            if not value:
-                value = detect_default_keyword()
-
         def on_saved(result: tuple[str, str] | None) -> None:
             if not result:
                 return
@@ -478,8 +464,31 @@ class GpkgApp(App[None]):
                 target = self.backend.save_rule(subdir, result[0], result[1])
                 self.notify(f"Saved {result[0]} to {target}")
                 self.refresh_rules()
+                # Refresh active search results when rules (e.g., license/keywords) change
+                q = self.query_one("#search-input", Input).value.strip()
+                if q:
+                    self.run_search(q)
             except Exception as exc:
                 self.notify(f"Failed to save rule: {exc}", severity="error")
+
+        if subdir == "package.license":
+            available = self.backend.list_available_licenses()
+            self.push_screen(
+                LicensePickerModal(available, atom=atom, value=value),
+                on_saved,
+            )
+            return
+
+        if subdir == "package.use":
+            title = "Edit package.use Rule"
+            label = "USE flags (space-separated, e.g., wayland -X):"
+            placeholder = "wayland vulkan"
+        else:
+            title = "Edit package.accept_keywords Rule"
+            label = "Keywords (e.g., ~amd64):"
+            placeholder = detect_default_keyword()
+            if not value:
+                value = detect_default_keyword()
 
         self.push_screen(
             RuleEditorModal(title, label, atom=atom, value=value, placeholder=placeholder),
