@@ -80,3 +80,13 @@ tmp_bad_conf="$(mktemp)"
 printf 'TARGET_DISK="/dev/sda"\nEVIL_KEY="$(whoami)"\n' > "${tmp_bad_conf}"
 assert_fail "reject unknown config key" load_config_file "${tmp_bad_conf}"
 rm -f "${tmp_bad_conf}"
+
+# 9. XFS filesystem is accepted, unsupported filesystem is rejected
+load_config_file "${REPO_DIR}/config/example.conf"
+FILESYSTEM="xfs"
+assert_ok "accept FILESYSTEM=xfs" validate_config
+assert_eq "0" "${#VALIDATION_ERRORS[@]}" "xfs config has 0 validation errors"
+
+FILESYSTEM="zfs"
+assert_fail "reject unsupported FILESYSTEM=zfs" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Expected: ext4 | btrfs | xfs." "invalid filesystem error lists xfs"

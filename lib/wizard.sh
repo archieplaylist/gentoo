@@ -40,7 +40,8 @@ No disks will be modified until you review the full summary and confirm."
     # 2. Filesystem & Encryption
     FILESYSTEM="$(tui_menu "Root Filesystem" "Choose the root filesystem:" \
         "btrfs" "Btrfs with subvolumes (@, @home, @var_log, @var_cache, @snapshots) + zstd" \
-        "ext4"  "Classic ext4 filesystem")"
+        "ext4"  "Classic ext4 filesystem" \
+        "xfs"   "High-performance XFS journaling filesystem")"
 
     if tui_yesno "Disk Encryption (LUKS2)" "Encrypt the root partition with LUKS2 full-disk encryption?" "no"; then
         ENCRYPT_ROOT="yes"

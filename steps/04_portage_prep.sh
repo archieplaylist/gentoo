@@ -98,6 +98,10 @@ UUID=${root_uuid}                         /var/log        btrfs   ${opts},subvol
 UUID=${root_uuid}                         /var/cache      btrfs   ${opts},subvol=@var_cache                               0 0
 UUID=${root_uuid}                         /.snapshots     btrfs   ${opts},subvol=@snapshots                               0 0
 EOF
+    elif [[ "${FILESYSTEM}" == "xfs" ]]; then
+        cat <<EOF
+UUID=${root_uuid}                         /               xfs     noatime                                                 0 0
+EOF
     else
         cat <<EOF
 UUID=${root_uuid}                         /               ext4    noatime                                                 0 1

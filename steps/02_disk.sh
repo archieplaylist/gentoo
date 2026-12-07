@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# steps/02_disk.sh - GPT partitioning, optional LUKS2 encryption, ext4/Btrfs formatting & mounting
+# steps/02_disk.sh - GPT partitioning, optional LUKS2 encryption, ext4/Btrfs/XFS formatting & mounting
 
 # Exports partition device paths for subsequent steps:
 #   PART_EFI, PART_SWAP (optional), PART_ROOT, ROOT_MAPPER_DEV
@@ -113,6 +113,9 @@ step_02_disk() {
         run_cmd mount -o "${btrfs_opts},subvol=@var_log" "${ROOT_MAPPER_DEV}" "${MOUNTPOINT}/var/log"
         run_cmd mount -o "${btrfs_opts},subvol=@var_cache" "${ROOT_MAPPER_DEV}" "${MOUNTPOINT}/var/cache"
         run_cmd mount -o "${btrfs_opts},subvol=@snapshots" "${ROOT_MAPPER_DEV}" "${MOUNTPOINT}/.snapshots"
+    elif [[ "${FILESYSTEM}" == "xfs" ]]; then
+        run_cmd mkfs.xfs -f -L GENTOO "${ROOT_MAPPER_DEV}"
+        run_cmd mount "${ROOT_MAPPER_DEV}" "${MOUNTPOINT}"
     else
         run_cmd mkfs.ext4 -F -L GENTOO "${ROOT_MAPPER_DEV}"
         run_cmd mount "${ROOT_MAPPER_DEV}" "${MOUNTPOINT}"

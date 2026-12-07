@@ -46,6 +46,8 @@ step_01_preflight() {
         fi
         if [[ "${FILESYSTEM}" == "btrfs" ]]; then
             required+=(mkfs.btrfs btrfs)
+        elif [[ "${FILESYSTEM}" == "xfs" ]]; then
+            required+=(mkfs.xfs)
         else
             required+=(mkfs.ext4)
         fi

@@ -273,8 +273,8 @@ validate_config() {
     fi
 
     case "${FILESYSTEM:-}" in
-        ext4|btrfs) ;;
-        *) _add_err "Invalid FILESYSTEM '${FILESYSTEM:-}'. Expected: ext4 | btrfs." ;;
+        ext4|btrfs|xfs) ;;
+        *) _add_err "Invalid FILESYSTEM '${FILESYSTEM:-}'. Expected: ext4 | btrfs | xfs." ;;
     esac
 
     case "${ENCRYPT_ROOT:-}" in

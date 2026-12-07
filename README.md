@@ -9,7 +9,7 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
   - Unattended / repeatable installs via `--config <file>`.
 - **Disk, Filesystems & Encryption**:
   - Whole-disk UEFI GPT auto-partitioning (`EFI` + optional swap/zram + root).
-  - `ext4` or `Btrfs` (standard subvolumes `@`, `@home`, `@var_log`, `@var_cache`, `@snapshots` with `zstd` compression).
+  - `ext4`, `XFS`, or `Btrfs` (standard subvolumes `@`, `@home`, `@var_log`, `@var_cache`, `@snapshots` with `zstd` compression).
   - Optional **LUKS2** full-disk encryption (`argon2id`).
 - **Full Gentoo Stage3 Matrix**:
   - `OpenRC` or `systemd`

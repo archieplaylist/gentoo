@@ -105,6 +105,8 @@ EOF
     fi
     if [[ "${FILESYSTEM}" == "btrfs" ]]; then
         base_pkgs+=(sys-fs/btrfs-progs)
+    elif [[ "${FILESYSTEM}" == "xfs" ]]; then
+        base_pkgs+=(sys-fs/xfsprogs)
     fi
     if [[ "${ENCRYPT_ROOT}" == "yes" ]]; then
         base_pkgs+=(sys-fs/cryptsetup)

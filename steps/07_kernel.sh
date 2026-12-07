@@ -11,7 +11,7 @@ step_07_kernel() {
     fi
     write_target_file "/etc/portage/package.use/installkernel" "sys-kernel/installkernel ${ik_flags}" 0644
 
-    # Configure dracut modules for LUKS2 / Btrfs
+    # Configure dracut modules & filesystems for LUKS2 / Btrfs / XFS
     local dracut_modules=()
     [[ "${ENCRYPT_ROOT}" == "yes" ]] && dracut_modules+=(crypt dm rootfs-block)
     [[ "${FILESYSTEM}" == "btrfs" ]] && dracut_modules+=(btrfs)
@@ -19,6 +19,9 @@ step_07_kernel() {
     local dracut_conf='hostonly="yes"'
     if (( ${#dracut_modules[@]} > 0 )); then
         dracut_conf+=$'\n'"add_dracutmodules+=\" ${dracut_modules[*]} \""
+    fi
+    if [[ "${FILESYSTEM}" == "xfs" ]]; then
+        dracut_conf+=$'\n''filesystems+=" xfs "'
     fi
     write_target_file "/etc/dracut.conf.d/10-gentoo-installer.conf" "${dracut_conf}" 0644
 

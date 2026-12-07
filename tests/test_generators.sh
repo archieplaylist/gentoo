@@ -96,7 +96,15 @@ fstab_ext4="$(generate_fstab "EFI-111" "ROOT-222" "SWAP-333")"
 assert_contains "${fstab_ext4}" "ext4" "ext4 fstab contains ext4 root"
 assert_contains "${fstab_ext4}" "UUID=SWAP-333" "ext4 fstab contains swap UUID"
 
-# 7. Kernel cmdline generator (LUKS2 + Btrfs vs Plain ext4)
+# 6b. fstab generator (XFS + zram)
+FILESYSTEM="xfs"
+SWAP_TYPE="zram"
+fstab_xfs="$(generate_fstab "EFI-111" "ROOT-222" "")"
+assert_contains "${fstab_xfs}" "xfs" "xfs fstab contains xfs root"
+assert_contains "${fstab_xfs}" "noatime" "xfs fstab contains noatime"
+assert_contains "${fstab_xfs}" "0 0" "xfs fstab uses 0 0 dump/pass"
+
+# 7. Kernel cmdline generator (LUKS2 + Btrfs vs Plain ext4 vs XFS)
 ENCRYPT_ROOT="yes"
 FILESYSTEM="btrfs"
 cmd_luks="$(generate_kernel_cmdline "ROOT-222" "LUKS-999")"
@@ -106,3 +114,13 @@ ENCRYPT_ROOT="no"
 FILESYSTEM="ext4"
 cmd_plain="$(generate_kernel_cmdline "ROOT-222" "")"
 assert_eq "root=UUID=ROOT-222 rw quiet" "${cmd_plain}" "cmdline plain ext4"
+
+ENCRYPT_ROOT="no"
+FILESYSTEM="xfs"
+cmd_xfs="$(generate_kernel_cmdline "ROOT-222" "")"
+assert_eq "root=UUID=ROOT-222 rw quiet" "${cmd_xfs}" "cmdline plain xfs"
+
+ENCRYPT_ROOT="yes"
+FILESYSTEM="xfs"
+cmd_xfs_luks="$(generate_kernel_cmdline "ROOT-222" "LUKS-999")"
+assert_eq "rd.luks.uuid=LUKS-999 root=/dev/mapper/cryptroot rw quiet" "${cmd_xfs_luks}" "cmdline LUKS2 + xfs"
