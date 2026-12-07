@@ -172,6 +172,38 @@ Searching...
         self.assertTrue(ok3)
         self.assertEqual(missing3, [])
 
+    def test_fast_md5_cache_search(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "repos" / "gentoo" / "metadata" / "md5-cache" / "app-editors"
+            cache.mkdir(parents=True)
+            (cache / "vscode-1.95.0").write_text(
+                "DESCRIPTION=Visual Studio Code\n"
+                "HOMEPAGE=https://code.visualstudio.com\n"
+                "LICENSE=MIT MS-vscode-EULA\n"
+                "SLOT=0\n",
+                encoding="utf-8",
+            )
+            (cache / "vscode-9999").write_text(
+                "DESCRIPTION=Live ebuild\nLICENSE=MIT\n",
+                encoding="utf-8",
+            )
+            world = root / "world"
+            world.write_text("app-editors/vscode\n", encoding="utf-8")
+
+            backend = PortageBackend(
+                world_file=world,
+                vdb_dir=root / "vdb",
+                portage_dir=root / "portage",
+                repos_dir=root / "repos",
+            )
+            results = backend.search("vscode")
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0].atom, "app-editors/vscode")
+            self.assertEqual(results[0].latest_version, "1.95.0")
+            self.assertEqual(results[0].license, "MIT MS-vscode-EULA")
+            self.assertTrue(results[0].in_world)
+
 
 class TestPortageRulesAndVdb(unittest.TestCase):
     def test_upsert_and_remove_portage_rule_text(self) -> None:

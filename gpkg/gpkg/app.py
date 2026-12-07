@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from textual import work
@@ -65,8 +66,7 @@ class GpkgApp(App[None]):
         if self.backend.is_demo:
             self.sub_title = "DEMO MODE (simulated Portage)"
         else:
-            search_engine = "eix" if self.backend.has_eix() else "emerge --search"
-            self.sub_title = f"Search backend: {search_engine}"
+            self.sub_title = "Fast Portage md5-cache search"
 
         self._search_results: list[PackageInfo] = []
         self._installed_all: list[PackageInfo] = []
@@ -256,6 +256,7 @@ class GpkgApp(App[None]):
         self.query_one("#search-input", Input).focus()
 
     def action_refresh_active(self) -> None:
+        self.backend.invalidate_cache()
         active = self.query_one("#main-tabs", TabbedContent).active
         if active == "tab-installed":
             self.refresh_installed()
@@ -272,6 +273,7 @@ class GpkgApp(App[None]):
 
     def _run_command_spec(self, spec: CommandSpec, *, on_done=None) -> None:
         def after_run(rc: int | None) -> None:
+            self.backend.invalidate_cache()
             if rc == 0:
                 self.set_status(f"Completed: {spec.title}")
             else:
@@ -321,10 +323,14 @@ class GpkgApp(App[None]):
     def run_search(self, query: str) -> None:
         search_desc = self.query_one("#chk-search-desc", Checkbox).value
         self.call_from_thread(self.set_status, f"Searching for '{query}'...")
+        t0 = time.perf_counter()
         results = self.backend.search(query, search_desc=search_desc)
-        self.call_from_thread(self._populate_search_table, results, query)
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        self.call_from_thread(self._populate_search_table, results, query, elapsed_ms)
 
-    def _populate_search_table(self, results: list[PackageInfo], query: str) -> None:
+    def _populate_search_table(
+        self, results: list[PackageInfo], query: str, elapsed_ms: int = 0
+    ) -> None:
         self._search_results = results
         self._selected_search_pkg = None
         tbl = self.query_one("#search-table", DataTable)
@@ -338,7 +344,7 @@ class GpkgApp(App[None]):
                 key=str(idx),
             )
         self._update_search_detail(None)
-        self.set_status(f"Found {len(results)} package(s) for '{query}'.")
+        self.set_status(f"Found {len(results)} package(s) for '{query}' ({elapsed_ms} ms).")
 
     def _update_search_detail(self, pkg: PackageInfo | None) -> None:
         self._selected_search_pkg = pkg

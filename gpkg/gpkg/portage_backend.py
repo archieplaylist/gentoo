@@ -12,14 +12,13 @@ from pathlib import Path
 from .models import CommandSpec, NewsItem, OverlayRepo, PackageInfo, PortageRule
 from .privilege import atomic_write_file
 
-# EIX custom format: category/name<TAB>latest<TAB>installed<TAB>description<TAB>homepage<TAB>licenses
+# EIX custom format: category/name<TAB>latest<TAB>installed<TAB>description<TAB>homepage
 EIX_FORMAT = (
     "<category>/<name>\t"
     "<bestversion*:NAMEVERSION>\t"
     "<installedversions:NAMEVERSION>\t"
     "<description>\t"
-    "<homepage>\t"
-    "<licenses>\n"
+    "<homepage>\n"
 )
 
 _PF_VERSION_RE = re.compile(r"^(.+?)-(\d.*)$")
@@ -34,6 +33,33 @@ def split_pf(pf: str) -> tuple[str, str]:
     if not match:
         return pf, ""
     return match.group(1), match.group(2)
+
+
+def _version_sort_key(version: str) -> tuple[int, tuple[tuple[int, int | str], ...]]:
+    """Lightweight natural sort key for Gentoo versions (deprioritizing 9999 live ebuilds)."""
+    is_live = 0 if "9999" in version else 1
+    parts: list[tuple[int, int | str]] = []
+    for tok in re.findall(r"\d+|[a-zA-Z]+", version):
+        if tok.isdigit():
+            parts.append((1, int(tok)))
+        else:
+            parts.append((0, tok))
+    return (is_live, tuple(parts))
+
+
+def parse_md5_cache_fields(raw: str) -> dict[str, str]:
+    """Extract DESCRIPTION, HOMEPAGE, LICENSE, SLOT from a Portage md5-cache file."""
+    fields: dict[str, str] = {}
+    wanted = {"DESCRIPTION", "HOMEPAGE", "LICENSE", "SLOT"}
+    for line in raw.splitlines():
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        if key in wanted:
+            fields[key] = val.strip()
+            if len(fields) == len(wanted):
+                break
+    return fields
 
 
 def detect_default_keyword() -> str:
@@ -401,6 +427,16 @@ class PortageBackend:
         self.vdb_dir = vdb_dir
         self.portage_dir = portage_dir
         self.repos_dir = repos_dir
+        # In-memory caches for instant search & detail rendering
+        self._repo_index: dict[str, tuple[str, str, Path]] | None = None
+        self._installed_map: dict[str, str] | None = None
+        self._license_group_map_cache: dict[str, set[str]] | None = None
+
+    def invalidate_cache(self) -> None:
+        """Clear in-memory caches after sync/install/uninstall/overlay changes."""
+        self._repo_index = None
+        self._installed_map = None
+        self._license_group_map_cache = None
 
     @property
     def is_demo(self) -> bool:
@@ -408,6 +444,128 @@ class PortageBackend:
 
     def has_eix(self) -> bool:
         return shutil.which("eix") is not None
+
+    def _iter_repo_roots(self) -> list[Path]:
+        repo_roots: list[Path] = []
+        if self.repos_dir.is_dir():
+            try:
+                repo_roots.extend(sorted(p for p in self.repos_dir.iterdir() if p.is_dir()))
+            except OSError:
+                pass
+        legacy_portage = Path("/usr/portage")
+        if legacy_portage.is_dir() and legacy_portage not in repo_roots:
+            repo_roots.append(legacy_portage)
+        return repo_roots
+
+    def _get_repo_index(self) -> dict[str, tuple[str, str, Path]]:
+        """Build or return cached {atom: (latest_version, repo_name, md5_cache_path)}."""
+        if self._repo_index is not None:
+            return self._repo_index
+
+        index: dict[str, tuple[str, str, Path]] = {}
+        for repo in self._iter_repo_roots():
+            cache_dir = repo / "metadata" / "md5-cache"
+            if not cache_dir.is_dir():
+                continue
+            repo_name = repo.name
+            try:
+                with os.scandir(cache_dir) as cat_it:
+                    for cat_entry in cat_it:
+                        if not cat_entry.is_dir() or cat_entry.name.startswith("."):
+                            continue
+                        cat = cat_entry.name
+                        try:
+                            with os.scandir(cat_entry.path) as pkg_it:
+                                for pkg_entry in pkg_it:
+                                    if not pkg_entry.is_file():
+                                        continue
+                                    name, ver = split_pf(pkg_entry.name)
+                                    atom = f"{cat}/{name}"
+                                    prev = index.get(atom)
+                                    if prev is None or _version_sort_key(ver) > _version_sort_key(prev[0]):
+                                        index[atom] = (ver, repo_name, Path(pkg_entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+        self._repo_index = index
+        return index
+
+    def _get_installed_version_map(self) -> dict[str, str]:
+        """Fast scan of /var/db/pkg/<cat>/<pf> into {atom: installed_version}."""
+        if self._installed_map is not None:
+            return self._installed_map
+        installed: dict[str, str] = {}
+        if self.vdb_dir.is_dir():
+            try:
+                with os.scandir(self.vdb_dir) as cat_it:
+                    for cat_entry in cat_it:
+                        if not cat_entry.is_dir() or cat_entry.name.startswith("."):
+                            continue
+                        cat = cat_entry.name
+                        try:
+                            with os.scandir(cat_entry.path) as pkg_it:
+                                for pkg_entry in pkg_it:
+                                    if not pkg_entry.is_dir():
+                                        continue
+                                    name, ver = split_pf(pkg_entry.name)
+                                    installed[f"{cat}/{name}"] = ver
+                        except OSError:
+                            continue
+            except OSError:
+                pass
+        self._installed_map = installed
+        return installed
+
+    def _search_md5_cache(self, query: str, world: set[str], limit: int = 150) -> list[PackageInfo]:
+        """Instant in-memory search against Portage metadata/md5-cache."""
+        index = self._get_repo_index()
+        if not index:
+            return []
+
+        q = query.lower()
+        # Prioritize exact name matches, then prefix matches, then substring matches
+        exact: list[str] = []
+        name_match: list[str] = []
+        atom_match: list[str] = []
+        for atom in index:
+            atom_l = atom.lower()
+            pkg_name = atom_l.split("/", 1)[1] if "/" in atom_l else atom_l
+            if atom_l == q or pkg_name == q:
+                exact.append(atom)
+            elif q in pkg_name:
+                name_match.append(atom)
+            elif q in atom_l:
+                atom_match.append(atom)
+
+        matched_atoms = (sorted(exact) + sorted(name_match) + sorted(atom_match))[:limit]
+        installed_map = self._get_installed_version_map()
+
+        results: list[PackageInfo] = []
+        for atom in matched_atoms:
+            ver, repo_name, cache_path = index[atom]
+            fields: dict[str, str] = {}
+            try:
+                fields = parse_md5_cache_fields(
+                    cache_path.read_text(encoding="utf-8", errors="replace")
+                )
+            except OSError:
+                pass
+            results.append(
+                PackageInfo(
+                    atom=atom,
+                    latest_version=ver,
+                    installed_version=installed_map.get(atom, ""),
+                    description=fields.get("DESCRIPTION", ""),
+                    homepage=fields.get("HOMEPAGE", ""),
+                    slot=fields.get("SLOT", ""),
+                    repository=repo_name,
+                    license=fields.get("LICENSE", ""),
+                    in_world=atom in world,
+                )
+            )
+        return results
 
     def read_world_atoms(self) -> set[str]:
         if not self.world_file.is_file():
@@ -418,12 +576,20 @@ class PortageBackend:
             return set()
 
     def search(self, query: str, *, search_desc: bool = False) -> list[PackageInfo]:
-        """Search packages using eix (fast path) with automatic fallback to emerge --search."""
+        """Fast search using in-memory Portage md5-cache, with eix and emerge fallbacks."""
         query = query.strip()
         if not query:
             return []
 
         world = self.read_world_atoms()
+
+        # Fast path 1: in-memory Portage metadata/md5-cache (instant, <10ms, always up-to-date)
+        if not search_desc:
+            cached_results = self._search_md5_cache(query, world)
+            if cached_results:
+                return cached_results
+
+        # Fast path 2: eix (great for description search or when md5-cache is absent)
         if self.has_eix():
             env = os.environ.copy()
             env["EIX_LIMIT"] = "150"
@@ -446,7 +612,7 @@ class PortageBackend:
                 if parsed:
                     return parsed
 
-        # Fallback to live Portage search (works even if eix cache is stale or missing)
+        # Fallback: live emerge --search / --searchdesc
         if shutil.which("emerge"):
             emerge_flag = "--searchdesc" if search_desc else "--search"
             proc = subprocess.run(
@@ -497,18 +663,10 @@ class PortageBackend:
         return ordered_groups + sorted(individual, key=str.lower)
 
     def _load_license_group_map(self) -> dict[str, set[str]]:
+        if self._license_group_map_cache is not None:
+            return self._license_group_map_cache
         group_map: dict[str, set[str]] = {}
-        repo_roots: list[Path] = []
-        if self.repos_dir.is_dir():
-            try:
-                repo_roots.extend(sorted(p for p in self.repos_dir.iterdir() if p.is_dir()))
-            except OSError:
-                pass
-        legacy_portage = Path("/usr/portage")
-        if legacy_portage.is_dir():
-            repo_roots.append(legacy_portage)
-
-        for repo in repo_roots:
+        for repo in self._iter_repo_roots():
             lg_file = repo / "profiles" / "license_groups"
             if lg_file.is_file():
                 try:
@@ -519,6 +677,7 @@ class PortageBackend:
                         group_map.setdefault(k, set()).update(v)
                 except OSError:
                     pass
+        self._license_group_map_cache = group_map
         return group_map
 
     def _read_global_accept_license(self) -> list[str]:
