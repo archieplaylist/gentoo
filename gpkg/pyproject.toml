@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpkg"
+version = "0.1.0"
+description = "Modern Textual TUI package manager for Gentoo Linux (Portage)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "textual>=1.0.0",
+]
+
+[project.scripts]
+gpkg = "gpkg.app:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["gpkg*"]
+
+[tool.setuptools.package-data]
+gpkg = ["*.tcss"]

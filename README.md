@@ -26,6 +26,7 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
   - Automatic or custom Display Manager (`SDDM`, `GDM`, `greetd + tuigreet`, `LightDM`, `none`).
   - Auto-detected or manual `VIDEO_CARDS` (`amdgpu`, `intel`, `nvidia`, `nouveau`, `virtio`, `vmware`), PipeWire audio, NetworkManager/dhcpcd/iwd, microcode, and `sudo`/`doas`.
   - Optional printing stack (`CUPS`, `Avahi`, `cups-browsed`, `Gutenprint`, `HPLIP`) and native multilib gaming stack (`steam-overlay`, `Steam`, 32-bit `Vulkan`/`Mesa`/`NVIDIA`, `GameMode`, `MangoHud`).
+  - Optional **`gpkg` Package Manager TUI** (Python 3 + Textual in isolated `/opt/gpkg/venv` + `app-portage/eix`) for searching, installing, updating `@world`, managing USE flags, `~amd64` keywords, overlays, and Gentoo news.
 - **Safety & Resumability**:
   - `--dry-run` simulation mode (no disk or mount modifications).
   - Step-based checkpointing and `--resume`.
@@ -77,4 +78,22 @@ shellcheck -x gentoo-install.sh lib/*.sh steps/*.sh tests/*.sh scripts/*.sh
 
 ```bash
 ./scripts/test-vm.sh /path/to/install-amd64-minimal-*.iso
+```
+
+## Package Manager TUI (`gpkg`)
+
+`gpkg` is installed automatically when `ENABLE_PKG_TUI="yes"` (the default), or can be installed **standalone** on any existing Gentoo Linux system without running the OS installer:
+
+```bash
+# Standalone install into isolated /opt/gpkg/venv + /usr/local/bin/gpkg
+sudo ./gpkg/install.sh
+
+# Launch live TUI (uses sudo/doas automatically for mutating operations)
+gpkg
+
+# Preview the TUI safely on any machine (simulated Portage backend)
+gpkg --demo
+
+# Uninstall standalone installation
+sudo ./gpkg/install.sh --uninstall
 ```

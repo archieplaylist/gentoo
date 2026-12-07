@@ -158,6 +158,12 @@ No disks will be modified until you review the full summary and confirm."
         ENABLE_GAMING="no"
     fi
 
+    if tui_yesno "Package Manager TUI (gpkg)" "Install gpkg (Gentoo Textual Package Manager TUI + eix) for managing packages, updates, USE flags, and overlays?" "yes"; then
+        ENABLE_PKG_TUI="yes"
+    else
+        ENABLE_PKG_TUI="no"
+    fi
+
     AUDIO_STACK="$(tui_menu "Audio Stack" "Choose audio server:" \
         "pipewire" "PipeWire + WirePlumber (modern audio/video routing)" \
         "none"     "No audio server (headless / server)")"

@@ -1,0 +1,694 @@
+"""Portage backend: search, installed packages, USE/keywords, overlays, news, and command builders."""
+
+from __future__ import annotations
+
+import os
+import platform
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .models import CommandSpec, NewsItem, OverlayRepo, PackageInfo, PortageRule
+from .privilege import atomic_write_file
+
+# EIX custom format: category/name<TAB>latest<TAB>installed<TAB>description<TAB>homepage
+EIX_FORMAT = (
+    "<category>/<name>\t"
+    "<bestversion:NAMEVERSION>\t"
+    "<installedversions:NAMEVERSION>\t"
+    "<description>\t"
+    "<homepage>\n"
+)
+
+_PF_VERSION_RE = re.compile(r"^(.+?)-(\d.*)$")
+_EMERGE_ATOM_RE = re.compile(r"^\*\s+([a-zA-Z0-9_+.-]+/[a-zA-Z0-9_+.-]+)")
+_NEWS_LINE_RE = re.compile(r"^\s*\[(\d+)\]\s+(N\s+)?(\d{4}-\d{2}-\d{2})\s+(.*)$")
+_REPO_LINE_RE = re.compile(r"^\s*\[\d+\]\s+([^\s*]+)\s*(\*)?\s*(.*)$")
+
+
+def split_pf(pf: str) -> tuple[str, str]:
+    """Split a Portage PF string like 'neovim-0.10.2-r1' into ('neovim', '0.10.2-r1')."""
+    match = _PF_VERSION_RE.match(pf)
+    if not match:
+        return pf, ""
+    return match.group(1), match.group(2)
+
+
+def detect_default_keyword() -> str:
+    """Return the default testing keyword for the current architecture (e.g. '~amd64')."""
+    machine = platform.machine().lower()
+    mapping = {
+        "x86_64": "~amd64",
+        "amd64": "~amd64",
+        "aarch64": "~arm64",
+        "arm64": "~arm64",
+        "riscv64": "~riscv",
+        "ppc64le": "~ppc64",
+    }
+    return mapping.get(machine, "~amd64")
+
+
+def parse_world_file(raw: str) -> set[str]:
+    """Parse /var/lib/portage/world into a set of category/package atoms."""
+    atoms: set[str] = set()
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        atoms.add(stripped)
+    return atoms
+
+
+def parse_eix_output(raw: str, world_atoms: set[str] | None = None) -> list[PackageInfo]:
+    """Parse tab-delimited output from `eix --pure-packages --format ...`."""
+    world = world_atoms or set()
+    results: list[PackageInfo] = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        atom = parts[0].strip()
+        if "/" not in atom:
+            continue
+        latest = parts[1].strip()
+        installed = parts[2].strip()
+        desc = parts[3].strip()
+        homepage = parts[4].strip() if len(parts) > 4 else ""
+        results.append(
+            PackageInfo(
+                atom=atom,
+                latest_version=latest,
+                installed_version=installed,
+                description=desc,
+                homepage=homepage,
+                in_world=atom in world,
+            )
+        )
+    return results
+
+
+def parse_emerge_search_output(
+    raw: str, world_atoms: set[str] | None = None
+) -> list[PackageInfo]:
+    """Parse output of `emerge --color=n --search <query>`."""
+    world = world_atoms or set()
+    results: list[PackageInfo] = []
+
+    atom = ""
+    latest = ""
+    installed = ""
+    desc = ""
+    homepage = ""
+
+    def flush() -> None:
+        if atom:
+            results.append(
+                PackageInfo(
+                    atom=atom,
+                    latest_version=latest,
+                    installed_version=installed,
+                    description=desc,
+                    homepage=homepage,
+                    in_world=atom in world,
+                )
+            )
+
+    for line in raw.splitlines():
+        m = _EMERGE_ATOM_RE.match(line)
+        if m:
+            flush()
+            atom = m.group(1)
+            latest = ""
+            installed = ""
+            desc = ""
+            homepage = ""
+            continue
+        if not atom:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("Latest version available:"):
+            latest = stripped.split(":", 1)[1].strip()
+        elif stripped.startswith("Latest version installed:"):
+            val = stripped.split(":", 1)[1].strip()
+            installed = "" if val.lower().startswith("[ not installed") else val
+        elif stripped.startswith("Homepage:"):
+            homepage = stripped.split(":", 1)[1].strip()
+        elif stripped.startswith("Description:"):
+            desc = stripped.split(":", 1)[1].strip()
+
+    flush()
+    return results
+
+
+def parse_portage_rules(raw: str, source_file: str = "") -> list[PortageRule]:
+    """Parse lines from package.use or package.accept_keywords."""
+    rules: list[PortageRule] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split(None, 1)
+        atom = parts[0]
+        value = parts[1].strip() if len(parts) > 1 else ""
+        rules.append(PortageRule(atom=atom, value=value, source_file=source_file))
+    return rules
+
+
+def upsert_portage_rule_text(existing_text: str, atom: str, value: str) -> str:
+    """Insert or replace a rule for `atom` in a Portage config file text."""
+    lines = existing_text.splitlines()
+    new_line = f"{atom} {value}".strip()
+    replaced = False
+    out: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            parts = stripped.split(None, 1)
+            if parts[0] == atom:
+                if not replaced:
+                    out.append(new_line)
+                    replaced = True
+                continue
+        out.append(line)
+    if not replaced:
+        if not out:
+            out.append("# Managed by gpkg")
+        out.append(new_line)
+    return "\n".join(out).rstrip() + "\n"
+
+
+def remove_portage_rule_text(existing_text: str, atom: str) -> str:
+    """Remove all rule lines matching `atom` from a Portage config file text."""
+    out: list[str] = []
+    for line in existing_text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            parts = stripped.split(None, 1)
+            if parts[0] == atom:
+                continue
+        out.append(line)
+    if not out:
+        return "# Managed by gpkg\n"
+    return "\n".join(out).rstrip() + "\n"
+
+
+def parse_eselect_news_list(raw: str) -> list[NewsItem]:
+    """Parse output of `eselect --brief news list` or `eselect news list`."""
+    items: list[NewsItem] = []
+    for line in raw.splitlines():
+        m = _NEWS_LINE_RE.match(line)
+        if not m:
+            continue
+        items.append(
+            NewsItem(
+                index=int(m.group(1)),
+                unread=bool(m.group(2)),
+                date=m.group(3),
+                title=m.group(4).strip(),
+            )
+        )
+    return items
+
+
+def parse_eselect_repo_list(raw: str) -> list[OverlayRepo]:
+    """Parse output of `eselect repository list`."""
+    repos: list[OverlayRepo] = []
+    for line in raw.splitlines():
+        m = _REPO_LINE_RE.match(line)
+        if not m:
+            continue
+        name = m.group(1).strip()
+        enabled = bool(m.group(2))
+        rest = m.group(3).strip()
+        source = ""
+        desc = rest
+        url_match = re.search(r"\((https?://[^)]+|git://[^)]+)\)", rest)
+        if url_match:
+            source = url_match.group(1)
+            desc = rest.replace(url_match.group(0), "").strip(" -")
+        repos.append(
+            OverlayRepo(name=name, enabled=enabled, source=source, description=desc)
+        )
+    return repos
+
+
+class PortageBackend:
+    """Live Portage backend operating on a Gentoo Linux system."""
+
+    def __init__(
+        self,
+        *,
+        world_file: Path = Path("/var/lib/portage/world"),
+        vdb_dir: Path = Path("/var/db/pkg"),
+        portage_dir: Path = Path("/etc/portage"),
+    ) -> None:
+        self.world_file = world_file
+        self.vdb_dir = vdb_dir
+        self.portage_dir = portage_dir
+
+    @property
+    def is_demo(self) -> bool:
+        return False
+
+    def has_eix(self) -> bool:
+        return shutil.which("eix") is not None
+
+    def read_world_atoms(self) -> set[str]:
+        if not self.world_file.is_file():
+            return set()
+        try:
+            return parse_world_file(self.world_file.read_text(encoding="utf-8"))
+        except OSError:
+            return set()
+
+    def search(self, query: str) -> list[PackageInfo]:
+        """Search packages using eix (fast path) with fallback to emerge --search."""
+        query = query.strip()
+        if not query:
+            return []
+
+        world = self.read_world_atoms()
+        if self.has_eix():
+            env = os.environ.copy()
+            env["EIX_LIMIT"] = "150"
+            proc = subprocess.run(
+                ["eix", "--nocolor", "--pure-packages", "--format", EIX_FORMAT, query],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            if proc.returncode in (0, 1):
+                return parse_eix_output(proc.stdout, world_atoms=world)
+
+        if shutil.which("emerge"):
+            proc = subprocess.run(
+                ["emerge", "--color=n", "--search", query],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return parse_emerge_search_output(proc.stdout, world_atoms=world)
+
+        return []
+
+    def list_installed(self, world_only: bool = True) -> list[PackageInfo]:
+        """List installed packages by scanning /var/db/pkg (no root required)."""
+        world = self.read_world_atoms()
+        if not self.vdb_dir.is_dir():
+            return []
+
+        packages: list[PackageInfo] = []
+        try:
+            categories = sorted(self.vdb_dir.iterdir())
+        except OSError:
+            return []
+
+        for cat_dir in categories:
+            if not cat_dir.is_dir() or cat_dir.name.startswith("."):
+                continue
+            try:
+                entries = sorted(cat_dir.iterdir())
+            except OSError:
+                continue
+            for pkg_dir in entries:
+                if not pkg_dir.is_dir():
+                    continue
+                name, version = split_pf(pkg_dir.name)
+                atom = f"{cat_dir.name}/{name}"
+                in_world = atom in world
+                if world_only and not in_world:
+                    continue
+
+                desc = self._read_vdb_field(pkg_dir, "DESCRIPTION")
+                homepage = self._read_vdb_field(pkg_dir, "HOMEPAGE")
+                slot = self._read_vdb_field(pkg_dir, "SLOT")
+                repo = self._read_vdb_field(pkg_dir, "repository")
+                use_raw = self._read_vdb_field(pkg_dir, "USE")
+                use_flags = tuple(use_raw.split()) if use_raw else ()
+
+                packages.append(
+                    PackageInfo(
+                        atom=atom,
+                        latest_version=version,
+                        installed_version=version,
+                        description=desc,
+                        homepage=homepage,
+                        slot=slot,
+                        repository=repo,
+                        use_flags=use_flags,
+                        in_world=in_world,
+                    )
+                )
+
+        return packages
+
+    @staticmethod
+    def _read_vdb_field(pkg_dir: Path, filename: str) -> str:
+        path = pkg_dir / filename
+        try:
+            return path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return ""
+
+    # --- Portage config files (package.use / package.accept_keywords) ---
+
+    def resolve_config_target(self, subdir_name: str) -> Path:
+        """Resolve /etc/portage/<subdir_name>/gpkg (or flat file if not a directory)."""
+        base = self.portage_dir / subdir_name
+        if base.is_file():
+            return base
+        return base / "gpkg"
+
+    def list_rules(self, subdir_name: str) -> list[PortageRule]:
+        """Read rules from /etc/portage/<subdir_name> (directory or flat file)."""
+        base = self.portage_dir / subdir_name
+        if base.is_file():
+            try:
+                return parse_portage_rules(
+                    base.read_text(encoding="utf-8", errors="replace"), str(base)
+                )
+            except OSError:
+                return []
+        if not base.is_dir():
+            return []
+
+        rules: list[PortageRule] = []
+        for path in sorted(base.iterdir()):
+            if path.is_file() and not path.name.startswith("."):
+                try:
+                    raw = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                rules.extend(parse_portage_rules(raw, str(path)))
+        return rules
+
+    def save_rule(self, subdir_name: str, atom: str, value: str) -> Path:
+        target = self.resolve_config_target(subdir_name)
+        existing = ""
+        if target.is_file():
+            existing = target.read_text(encoding="utf-8", errors="replace")
+        updated = upsert_portage_rule_text(existing, atom.strip(), value.strip())
+        atomic_write_file(target, updated)
+        return target
+
+    def delete_rule(self, subdir_name: str, atom: str, source_file: str = "") -> Path:
+        target = Path(source_file) if source_file else self.resolve_config_target(subdir_name)
+        if not target.is_file():
+            return target
+        existing = target.read_text(encoding="utf-8", errors="replace")
+        updated = remove_portage_rule_text(existing, atom.strip())
+        atomic_write_file(target, updated)
+        return target
+
+    # --- Overlays (eselect repository) ---
+
+    def list_overlays(self) -> list[OverlayRepo]:
+        if not shutil.which("eselect"):
+            return []
+        proc = subprocess.run(
+            ["eselect", "repository", "list"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return []
+        return parse_eselect_repo_list(proc.stdout)
+
+    # --- Gentoo News (eselect news) ---
+
+    def list_news(self) -> list[NewsItem]:
+        if not shutil.which("eselect"):
+            return []
+        proc = subprocess.run(
+            ["eselect", "news", "list"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return []
+        return parse_eselect_news_list(proc.stdout)
+
+    def read_news(self, index: int) -> str:
+        if not shutil.which("eselect"):
+            return "eselect is not installed on this system."
+        proc = subprocess.run(
+            ["eselect", "news", "read", str(index)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.stdout or proc.stderr or "(No news content)"
+
+    def detect_config_tool(self) -> str | None:
+        for tool in ("dispatch-conf", "etc-update"):
+            if shutil.which(tool):
+                return tool
+        return None
+
+    # --- Command Builders ---
+
+    def build_install_spec(self, atom: str, *, reinstall: bool = False) -> CommandSpec:
+        flags = [] if reinstall else ["--noreplace"]
+        base = ["emerge", "--verbose", *flags, atom]
+        pretend = ["emerge", "--pretend", "--verbose", *flags, atom]
+        action = "Reinstall" if reinstall else "Install"
+        return CommandSpec(
+            title=f"{action} {atom}",
+            argv=tuple(base),
+            pretend_argv=tuple(pretend),
+            needs_root=True,
+        )
+
+    def build_uninstall_spec(self, atom: str) -> CommandSpec:
+        return CommandSpec(
+            title=f"Uninstall {atom} (--deselect + --depclean)",
+            argv=("emerge", "--deselect", atom),
+            pretend_argv=("emerge", "--pretend", "--verbose", "--depclean", atom),
+            post_hook_argv=("emerge", "--depclean"),
+            needs_root=True,
+        )
+
+    def build_sync_spec(self) -> CommandSpec:
+        if shutil.which("emaint"):
+            argv: tuple[str, ...] = ("emaint", "sync", "-a")
+        else:
+            argv = ("emerge", "--sync")
+        post = ("eix-update",) if self.has_eix() else None
+        return CommandSpec(
+            title="Sync Portage Trees",
+            argv=argv,
+            pretend_argv=None,
+            post_hook_argv=post,
+            needs_root=True,
+        )
+
+    def build_world_update_spec(
+        self, *, getbinpkg: bool = False, newuse: bool = True
+    ) -> CommandSpec:
+        flags = ["--update", "--deep", "--verbose"]
+        if newuse:
+            flags.append("--newuse")
+        if getbinpkg:
+            flags.append("--getbinpkg")
+        return CommandSpec(
+            title="Update @world",
+            argv=("emerge", *flags, "@world"),
+            pretend_argv=("emerge", "--pretend", *flags, "@world"),
+            needs_root=True,
+        )
+
+    def build_depclean_spec(self) -> CommandSpec:
+        return CommandSpec(
+            title="Clean Orphaned Packages (--depclean)",
+            argv=("emerge", "--depclean"),
+            pretend_argv=("emerge", "--pretend", "--verbose", "--depclean"),
+            needs_root=True,
+        )
+
+    def build_preserved_rebuild_spec(self) -> CommandSpec:
+        return CommandSpec(
+            title="Rebuild Preserved Libraries (@preserved-rebuild)",
+            argv=("emerge", "--verbose", "@preserved-rebuild"),
+            pretend_argv=("emerge", "--pretend", "--verbose", "@preserved-rebuild"),
+            needs_root=True,
+        )
+
+    def build_overlay_enable_spec(self, repo_name: str) -> CommandSpec:
+        return CommandSpec(
+            title=f"Enable Overlay: {repo_name}",
+            argv=("eselect", "repository", "enable", repo_name),
+            post_hook_argv=("emaint", "sync", "-r", repo_name),
+            needs_root=True,
+        )
+
+    def build_overlay_disable_spec(self, repo_name: str) -> CommandSpec:
+        return CommandSpec(
+            title=f"Disable Overlay: {repo_name}",
+            argv=("eselect", "repository", "disable", "-f", repo_name),
+            needs_root=True,
+        )
+
+    def build_overlay_sync_spec(self, repo_name: str) -> CommandSpec:
+        return CommandSpec(
+            title=f"Sync Overlay: {repo_name}",
+            argv=("emaint", "sync", "-r", repo_name),
+            post_hook_argv=("eix-update",) if self.has_eix() else None,
+            needs_root=True,
+        )
+
+
+class MockPortageBackend(PortageBackend):
+    """In-memory demo backend for previewing and testing gpkg without Portage."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._packages: list[PackageInfo] = [
+            PackageInfo(
+                atom="app-editors/neovim",
+                latest_version="0.10.2",
+                installed_version="0.10.2",
+                description="Vim-fork focused on extensibility and usability",
+                homepage="https://neovim.io",
+                slot="0",
+                repository="gentoo",
+                use_flags=("lua", "tui", "treesitter"),
+                in_world=True,
+            ),
+            PackageInfo(
+                atom="app-misc/tmux",
+                latest_version="3.5a",
+                installed_version="3.5a",
+                description="Terminal multiplexer",
+                homepage="https://tmux.github.io/",
+                slot="0",
+                repository="gentoo",
+                use_flags=("utempter", "vim-syntax"),
+                in_world=True,
+            ),
+            PackageInfo(
+                atom="sys-apps/ripgrep",
+                latest_version="14.1.1",
+                installed_version="",
+                description="Fast line-oriented search tool that recursively searches directories",
+                homepage="https://github.com/BurntSushi/ripgrep",
+                slot="0",
+                repository="gentoo",
+            ),
+            PackageInfo(
+                atom="www-client/firefox-bin",
+                latest_version="133.0",
+                installed_version="132.0",
+                description="Firefox Web Browser (prebuilt binary)",
+                homepage="https://www.mozilla.org/firefox",
+                slot="0",
+                repository="gentoo",
+                use_flags=("wayland", "pulseaudio", "openh264"),
+                in_world=True,
+            ),
+            PackageInfo(
+                atom="dev-vcs/git",
+                latest_version="2.47.1",
+                installed_version="2.47.1",
+                description="Stupid content tracker",
+                homepage="https://git-scm.com/",
+                slot="0",
+                repository="gentoo",
+                use_flags=("curl", "gpg", "pcre", "threads"),
+                in_world=False,
+            ),
+            PackageInfo(
+                atom="gui-wm/hyprland",
+                latest_version="0.45.2",
+                installed_version="",
+                description="Dynamic tiling Wayland compositor",
+                homepage="https://hyprland.org/",
+                slot="0",
+                repository="guru",
+            ),
+        ]
+        self._use_rules: list[PortageRule] = [
+            PortageRule("www-client/firefox-bin", "wayland openh264", "/etc/portage/package.use/gpkg"),
+            PortageRule("media-libs/mesa", "vulkan abi_x86_32", "/etc/portage/package.use/gaming"),
+        ]
+        self._keyword_rules: list[PortageRule] = [
+            PortageRule("gui-wm/hyprland", "~amd64", "/etc/portage/package.accept_keywords/gpkg"),
+        ]
+        self._overlays: list[OverlayRepo] = [
+            OverlayRepo("gentoo", True, "https://anongit.gentoo.org/git/repo/gentoo.git", "Official Gentoo repository"),
+            OverlayRepo("guru", True, "https://github.com/gentoo-mirror/guru.git", "Gentoo User Repository"),
+            OverlayRepo("steam-overlay", False, "https://github.com/anyc/steam-overlay.git", "Steam & gaming ebuilds"),
+            OverlayRepo("gentoo-zh", False, "https://github.com/microcai/gentoo-zh.git", "Chinese community overlay"),
+        ]
+        self._news: list[NewsItem] = [
+            NewsItem(1, "2025-11-12", "Python 3.13 becoming default target", unread=True),
+            NewsItem(2, "2025-10-01", "Official Gentoo binary package host expansion", unread=False),
+        ]
+
+    @property
+    def is_demo(self) -> bool:
+        return True
+
+    def has_eix(self) -> bool:
+        return True
+
+    def search(self, query: str) -> list[PackageInfo]:
+        q = query.strip().lower()
+        if not q:
+            return list(self._packages)
+        return [
+            p
+            for p in self._packages
+            if q in p.atom.lower() or q in p.description.lower()
+        ]
+
+    def list_installed(self, world_only: bool = True) -> list[PackageInfo]:
+        return [
+            p
+            for p in self._packages
+            if p.is_installed and (not world_only or p.in_world)
+        ]
+
+    def list_rules(self, subdir_name: str) -> list[PortageRule]:
+        if subdir_name == "package.use":
+            return list(self._use_rules)
+        return list(self._keyword_rules)
+
+    def save_rule(self, subdir_name: str, atom: str, value: str) -> Path:
+        rules = self._use_rules if subdir_name == "package.use" else self._keyword_rules
+        src = f"/etc/portage/{subdir_name}/gpkg"
+        rules[:] = [r for r in rules if r.atom != atom]
+        rules.append(PortageRule(atom, value, src))
+        return Path(src)
+
+    def delete_rule(self, subdir_name: str, atom: str, source_file: str = "") -> Path:
+        rules = self._use_rules if subdir_name == "package.use" else self._keyword_rules
+        rules[:] = [r for r in rules if r.atom != atom]
+        return Path(source_file or f"/etc/portage/{subdir_name}/gpkg")
+
+    def list_overlays(self) -> list[OverlayRepo]:
+        return list(self._overlays)
+
+    def list_news(self) -> list[NewsItem]:
+        return list(self._news)
+
+    def read_news(self, index: int) -> str:
+        for item in self._news:
+            if item.index == index:
+                return (
+                    f"Title: {item.title}\n"
+                    f"Posted: {item.date}\n"
+                    f"Revision: 1\n\n"
+                    f"[Demo Mode] This is sample Gentoo news item #{index}.\n"
+                    f"On a live Gentoo system, this displays the output of `eselect news read {index}`."
+                )
+        return "News item not found."
+
+    def detect_config_tool(self) -> str | None:
+        return "dispatch-conf"

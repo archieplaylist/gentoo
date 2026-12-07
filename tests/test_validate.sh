@@ -117,3 +117,12 @@ BOOTLOADER="grub"
 ENABLE_GAMING="yes"
 assert_fail "reject gaming + hardened-nomultilib" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "ENABLE_GAMING=yes requires glibc with 32-bit multilib" "gaming+nomultilib error"
+
+# 11. ENABLE_PKG_TUI validation
+load_config_file "${REPO_DIR}/config/example.conf"
+assert_eq "yes" "${ENABLE_PKG_TUI}" "example.conf defaults ENABLE_PKG_TUI=yes"
+ENABLE_PKG_TUI="no"
+assert_ok "accept ENABLE_PKG_TUI=no" validate_config
+ENABLE_PKG_TUI="maybe"
+assert_fail "reject invalid ENABLE_PKG_TUI=maybe" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ENABLE_PKG_TUI" "invalid ENABLE_PKG_TUI error"

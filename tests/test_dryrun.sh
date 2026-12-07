@@ -30,7 +30,13 @@ assert_contains "${dry_output}" "Partition, encrypt & mount disk" "dry-run reach
 assert_contains "${dry_output}" "Download, verify & extract Stage3" "dry-run reaches step 03"
 assert_contains "${dry_output}" "Sync Portage tree, profile & @world" "dry-run reaches step 05 (chroot)"
 assert_contains "${dry_output}" "Install & configure UEFI bootloader" "dry-run reaches step 08 (bootloader)"
+assert_contains "${dry_output}" "Installing gpkg (Gentoo Package Manager TUI)" "dry-run includes gpkg installation step"
 assert_contains "${dry_output}" "Gentoo Linux Installation Complete!" "dry-run reaches step 11 (finalize)"
+
+gpkg_dry_out="$(bash "${REPO_DIR}/gpkg/install.sh" --dry-run 2>&1)"
+gpkg_dry_rc=$?
+assert_eq "0" "${gpkg_dry_rc}" "standalone gpkg/install.sh --dry-run exits 0"
+assert_contains "${gpkg_dry_out}" "/opt/gpkg/venv" "standalone dry-run creates /opt/gpkg/venv"
 
 log_contents="$(cat "${tmp_log}")"
 assert_not_contains "${log_contents}" "SuperSecretRoot123!" "log file does not leak root password"

@@ -190,4 +190,17 @@ EOF
             run_cmd emerge --noreplace "${extra_arr[@]}"
         fi
     fi
+
+    # 6. Optional gpkg Package Manager TUI (/opt/gpkg/venv + /usr/local/bin/gpkg + eix)
+    if [[ "${ENABLE_PKG_TUI:-yes}" == "yes" ]]; then
+        log_info "Installing gpkg (Gentoo Package Manager TUI) and eix..."
+        local gpkg_installer="${CHROOT_WORKDIR:-/var/lib/gentoo-installer}/gpkg/install.sh"
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+            log_info "[DRY-RUN] bash ${gpkg_installer} --from-installer"
+        elif [[ -f "${gpkg_installer}" ]]; then
+            run_cmd bash "${gpkg_installer}" --from-installer
+        else
+            log_warn "gpkg installer script not found at ${gpkg_installer}; skipping gpkg installation."
+        fi
+    fi
 }

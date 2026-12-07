@@ -44,6 +44,9 @@ enter_chroot_phase() {
     local target_dir="${MOUNTPOINT}${CHROOT_WORKDIR}"
     run_cmd mkdir -p "${target_dir}"
     run_cmd cp -r "${script_dir}/lib" "${script_dir}/steps" "${target_dir}/"
+    if [[ -d "${script_dir}/gpkg" ]]; then
+        run_cmd cp -r "${script_dir}/gpkg" "${target_dir}/"
+    fi
 
     # Persist sanitized config and current checkpoint state (preserve chroot checkpoints on --resume)
     save_config_file "${target_dir}/install.conf"

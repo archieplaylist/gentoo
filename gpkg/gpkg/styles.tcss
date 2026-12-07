@@ -1,0 +1,138 @@
+/* gpkg Textual stylesheet - Gentoo purple/indigo inspired theme */
+
+Screen {
+    background: $surface;
+}
+
+Header {
+    background: #54487a;
+    color: #ffffff;
+}
+
+.toolbar {
+    height: auto;
+    padding: 0 1;
+    margin-bottom: 1;
+    align: left middle;
+}
+
+.toolbar Input {
+    width: 1fr;
+    margin-right: 1;
+}
+
+.toolbar Button {
+    margin-right: 1;
+}
+
+.split-pane {
+    height: 1fr;
+}
+
+.table-pane {
+    width: 2fr;
+    height: 1fr;
+    border: solid $primary;
+    margin-right: 1;
+}
+
+.detail-pane {
+    width: 1fr;
+    height: 1fr;
+    border: solid $secondary;
+    padding: 1;
+}
+
+.detail-title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.detail-actions {
+    height: auto;
+    margin-top: 1;
+}
+
+.detail-actions Button {
+    width: 100%;
+    margin-bottom: 1;
+}
+
+.section-box {
+    border: solid $primary;
+    padding: 1;
+    margin-bottom: 1;
+    height: auto;
+}
+
+.section-title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.action-row {
+    height: auto;
+    margin-top: 1;
+    align: left middle;
+}
+
+.action-row Button {
+    margin-right: 1;
+}
+
+.action-row Checkbox {
+    margin-right: 2;
+}
+
+.log-box {
+    height: 1fr;
+    border: solid $secondary;
+    padding: 0 1;
+}
+
+.status-bar {
+    height: 1;
+    padding: 0 1;
+    color: $text-muted;
+}
+
+/* Modal dialogs */
+ModalScreen {
+    align: center middle;
+}
+
+.modal-card {
+    width: 85%;
+    max-width: 100;
+    height: 80%;
+    background: $panel;
+    border: thick #7a68a6;
+    padding: 1 2;
+}
+
+.modal-card-compact {
+    width: 70%;
+    max-width: 76;
+    height: auto;
+    background: $panel;
+    border: thick #7a68a6;
+    padding: 1 2;
+}
+
+.modal-title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.modal-buttons {
+    height: auto;
+    align: right middle;
+    margin-top: 1;
+}
+
+.modal-buttons Button {
+    margin-left: 1;
+}

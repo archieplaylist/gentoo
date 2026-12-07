@@ -1,0 +1,212 @@
+"""Unit tests for gpkg Portage backend parsers, config editors, and privilege helpers."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+# Allow running via `python3 -m unittest discover -s gpkg/tests` from repo root
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from gpkg.portage_backend import (
+    MockPortageBackend,
+    PortageBackend,
+    parse_eix_output,
+    parse_emerge_search_output,
+    parse_eselect_news_list,
+    parse_eselect_repo_list,
+    parse_portage_rules,
+    parse_world_file,
+    remove_portage_rule_text,
+    split_pf,
+    upsert_portage_rule_text,
+)
+from gpkg.privilege import PrivilegeError, detect_escalator, wrap_privileged
+
+
+class TestParsers(unittest.TestCase):
+    def test_split_pf(self) -> None:
+        self.assertEqual(split_pf("neovim-0.10.2-r1"), ("neovim", "0.10.2-r1"))
+        self.assertEqual(split_pf("firefox-bin-133.0"), ("firefox-bin", "133.0"))
+        self.assertEqual(split_pf("no-version"), ("no-version", ""))
+
+    def test_parse_world_file(self) -> None:
+        raw = "# comment\napp-editors/neovim\n\n  app-misc/tmux  \n"
+        self.assertEqual(parse_world_file(raw), {"app-editors/neovim", "app-misc/tmux"})
+
+    def test_parse_eix_output(self) -> None:
+        raw = (
+            "app-editors/neovim\t0.10.2\t0.10.2\tVim fork\thttps://neovim.io\n"
+            "sys-apps/ripgrep\t14.1.1\t\tFast grep\thttps://github.com/BurntSushi/ripgrep\n"
+        )
+        pkgs = parse_eix_output(raw, world_atoms={"app-editors/neovim"})
+        self.assertEqual(len(pkgs), 2)
+        self.assertEqual(pkgs[0].atom, "app-editors/neovim")
+        self.assertTrue(pkgs[0].is_installed)
+        self.assertTrue(pkgs[0].in_world)
+        self.assertFalse(pkgs[1].is_installed)
+        self.assertEqual(pkgs[1].latest_version, "14.1.1")
+
+    def test_parse_emerge_search_output(self) -> None:
+        raw = """
+[ Results for search key : neovim ]
+Searching...
+
+*  app-editors/neovim
+      Latest version available: 0.10.2
+      Latest version installed: 0.10.2
+      Size of files: 12,345 KiB
+      Homepage:      https://neovim.io
+      Description:   Vim-fork focused on extensibility and usability
+      License:       Apache-2.0
+
+*  sys-apps/ripgrep
+      Latest version available: 14.1.1
+      Latest version installed: [ Not Installed ]
+      Homepage:      https://github.com/BurntSushi/ripgrep
+      Description:   Fast line-oriented search tool
+"""
+        pkgs = parse_emerge_search_output(raw, world_atoms={"app-editors/neovim"})
+        self.assertEqual(len(pkgs), 2)
+        self.assertEqual(pkgs[0].installed_version, "0.10.2")
+        self.assertTrue(pkgs[0].in_world)
+        self.assertEqual(pkgs[1].installed_version, "")
+        self.assertFalse(pkgs[1].is_installed)
+
+    def test_parse_eselect_news_list(self) -> None:
+        raw = """News items:
+  [1]  N  2025-11-12  Python 3.13 becoming default target
+  [2]     2025-10-01  Official Gentoo binary package host expansion
+"""
+        items = parse_eselect_news_list(raw)
+        self.assertEqual(len(items), 2)
+        self.assertTrue(items[0].unread)
+        self.assertEqual(items[0].index, 1)
+        self.assertFalse(items[1].unread)
+        self.assertEqual(items[1].date, "2025-10-01")
+
+    def test_parse_eselect_repo_list(self) -> None:
+        raw = """Available repositories:
+  [1]   gentoo * (https://anongit.gentoo.org/git/repo/gentoo.git)
+  [2]   guru * (https://github.com/gentoo-mirror/guru.git)
+  [3]   steam-overlay (https://github.com/anyc/steam-overlay.git)
+"""
+        repos = parse_eselect_repo_list(raw)
+        self.assertEqual(len(repos), 3)
+        self.assertTrue(repos[0].enabled)
+        self.assertEqual(repos[1].name, "guru")
+        self.assertFalse(repos[2].enabled)
+        self.assertIn("steam-overlay", repos[2].source)
+
+
+class TestPortageRulesAndVdb(unittest.TestCase):
+    def test_upsert_and_remove_portage_rule_text(self) -> None:
+        text = upsert_portage_rule_text("", "app-editors/neovim", "lua tui")
+        self.assertIn("app-editors/neovim lua tui", text)
+
+        updated = upsert_portage_rule_text(text, "app-editors/neovim", "lua -X")
+        rules = parse_portage_rules(updated)
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0].value, "lua -X")
+
+        removed = remove_portage_rule_text(updated, "app-editors/neovim")
+        self.assertEqual(parse_portage_rules(removed), [])
+
+    def test_vdb_and_portage_dir_reading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            world = root / "world"
+            world.write_text("app-editors/neovim\n", encoding="utf-8")
+
+            vdb_pkg = root / "vdb" / "app-editors" / "neovim-0.10.2"
+            vdb_pkg.mkdir(parents=True)
+            (vdb_pkg / "DESCRIPTION").write_text("Vim fork\n", encoding="utf-8")
+            (vdb_pkg / "USE").write_text("lua tui\n", encoding="utf-8")
+            (vdb_pkg / "SLOT").write_text("0\n", encoding="utf-8")
+            (vdb_pkg / "repository").write_text("gentoo\n", encoding="utf-8")
+
+            dep_pkg = root / "vdb" / "dev-libs" / "libuv-1.48.0"
+            dep_pkg.mkdir(parents=True)
+            (dep_pkg / "DESCRIPTION").write_text("Async IO\n", encoding="utf-8")
+
+            pdir = root / "portage"
+            (pdir / "package.use").mkdir(parents=True)
+            (pdir / "package.use" / "gpkg").write_text(
+                "app-editors/neovim lua tui\n", encoding="utf-8"
+            )
+            # Test flat file handling for package.accept_keywords
+            (pdir / "package.accept_keywords").write_text(
+                "gui-wm/hyprland ~amd64\n", encoding="utf-8"
+            )
+
+            backend = PortageBackend(world_file=world, vdb_dir=root / "vdb", portage_dir=pdir)
+            world_pkgs = backend.list_installed(world_only=True)
+            all_pkgs = backend.list_installed(world_only=False)
+            self.assertEqual(len(world_pkgs), 1)
+            self.assertEqual(world_pkgs[0].atom, "app-editors/neovim")
+            self.assertEqual(world_pkgs[0].use_flags, ("lua", "tui"))
+            self.assertEqual(len(all_pkgs), 2)
+
+            use_rules = backend.list_rules("package.use")
+            self.assertEqual(len(use_rules), 1)
+            self.assertEqual(backend.resolve_config_target("package.use"), pdir / "package.use" / "gpkg")
+
+            kw_rules = backend.list_rules("package.accept_keywords")
+            self.assertEqual(len(kw_rules), 1)
+            self.assertEqual(backend.resolve_config_target("package.accept_keywords"), pdir / "package.accept_keywords")
+
+
+class TestPrivilegeAndCommands(unittest.TestCase):
+    def test_detect_escalator(self) -> None:
+        self.assertIsNone(detect_escalator(which_fn=lambda _: None, euid_fn=lambda: 0))
+        self.assertEqual(
+            detect_escalator(which_fn=lambda c: "/usr/bin/sudo" if c == "sudo" else None, euid_fn=lambda: 1000),
+            "sudo",
+        )
+        self.assertEqual(
+            detect_escalator(which_fn=lambda c: "/usr/bin/doas" if c == "doas" else None, euid_fn=lambda: 1000),
+            "doas",
+        )
+        with self.assertRaises(PrivilegeError):
+            detect_escalator(which_fn=lambda _: None, euid_fn=lambda: 1000)
+
+    def test_wrap_privileged(self) -> None:
+        self.assertEqual(
+            wrap_privileged(["emerge", "@world"], escalator="sudo", auto_detect=False),
+            ["sudo", "emerge", "@world"],
+        )
+        self.assertEqual(
+            wrap_privileged(["emerge", "@world"], escalator=None, auto_detect=False),
+            ["emerge", "@world"],
+        )
+
+    def test_command_builders(self) -> None:
+        backend = MockPortageBackend()
+        inst = backend.build_install_spec("app-editors/neovim")
+        self.assertIn("--noreplace", inst.argv)
+        self.assertIsNotNone(inst.pretend_argv)
+        self.assertIn("--pretend", inst.pretend_argv or ())
+
+        upd = backend.build_world_update_spec(getbinpkg=True, newuse=True)
+        self.assertIn("--getbinpkg", upd.argv)
+        self.assertIn("--newuse", upd.argv)
+        self.assertIn("@world", upd.argv)
+
+        uninst = backend.build_uninstall_spec("app-editors/neovim")
+        self.assertIn("--deselect", uninst.argv)
+        self.assertEqual(uninst.post_hook_argv, ("emerge", "--depclean"))
+
+    def test_mock_backend_smoke(self) -> None:
+        backend = MockPortageBackend()
+        self.assertTrue(backend.is_demo)
+        self.assertGreater(len(backend.search("neovim")), 0)
+        self.assertGreater(len(backend.list_installed(world_only=True)), 0)
+        self.assertGreater(len(backend.list_overlays()), 0)
+        self.assertGreater(len(backend.list_news()), 0)
+        self.assertIn("Demo Mode", backend.read_news(1))
+
+
+if __name__ == "__main__":
+    unittest.main()

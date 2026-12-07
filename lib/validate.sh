@@ -34,6 +34,7 @@ readonly -a CONFIG_KEYS=(
     ENABLE_SSH
     ENABLE_PRINTING
     ENABLE_GAMING
+    ENABLE_PKG_TUI
     AUDIO_STACK
     GPU_DRIVER
     DESKTOP_ENV
@@ -72,6 +73,7 @@ init_default_config() {
     : "${ENABLE_SSH:="no"}"
     : "${ENABLE_PRINTING:="no"}"
     : "${ENABLE_GAMING:="no"}"
+    : "${ENABLE_PKG_TUI:="yes"}"
     : "${AUDIO_STACK:="pipewire"}"
     : "${GPU_DRIVER:="auto"}"
     : "${DESKTOP_ENV:="none"}"
@@ -181,6 +183,7 @@ NETWORK_MANAGER="${NETWORK_MANAGER}"
 ENABLE_SSH="${ENABLE_SSH}"
 ENABLE_PRINTING="${ENABLE_PRINTING}"
 ENABLE_GAMING="${ENABLE_GAMING}"
+ENABLE_PKG_TUI="${ENABLE_PKG_TUI}"
 AUDIO_STACK="${AUDIO_STACK}"
 GPU_DRIVER="${GPU_DRIVER}"
 DESKTOP_ENV="${DESKTOP_ENV}"
@@ -374,6 +377,11 @@ validate_config() {
     case "${ENABLE_GAMING:-}" in
         yes|no) ;;
         *) _add_err "Invalid ENABLE_GAMING '${ENABLE_GAMING:-}'. Expected: yes | no." ;;
+    esac
+
+    case "${ENABLE_PKG_TUI:-}" in
+        yes|no) ;;
+        *) _add_err "Invalid ENABLE_PKG_TUI '${ENABLE_PKG_TUI:-}'. Expected: yes | no." ;;
     esac
 
     case "${AUDIO_STACK:-}" in
