@@ -43,6 +43,33 @@ assert_eq "20261201T164802Z/stage3-amd64-desktop-systemd-20261201T164802Z.tar.xz
     "$(parse_stage3_relpath "${sample_txt}")" \
     "parse_stage3_relpath extracts tarball path"
 
+# 3b. Parse Gentoo .DIGESTS (SHA512 + BLAKE2B, PGP-signed, with CONTENTS.gz and optional leading *)
+sample_digests="$(mktemp)"
+cat <<'EOF' > "${sample_digests}"
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+# SHA512 HASH
+aaaa1111  stage3-amd64-desktop-openrc-20261206T170153Z.tar.xz
+bbbb2222  stage3-amd64-desktop-openrc-20261206T170153Z.tar.xz.CONTENTS.gz
+# BLAKE2B HASH
+cccc3333 *stage3-amd64-desktop-openrc-20261206T170153Z.tar.xz
+dddd4444  stage3-amd64-desktop-openrc-20261206T170153Z.tar.xz.CONTENTS.gz
+-----BEGIN PGP SIGNATURE-----
+iQIzBAEBCgAdFiEE
+-----END PGP SIGNATURE-----
+EOF
+assert_eq "aaaa1111" \
+    "$(parse_stage3_digest "${sample_digests}" "SHA512" "stage3-amd64-desktop-openrc-20261206T170153Z.tar.xz")" \
+    "parse_stage3_digest extracts SHA512 hash"
+assert_eq "cccc3333" \
+    "$(parse_stage3_digest "${sample_digests}" "BLAKE2B" "stage3-amd64-desktop-openrc-20261206T170153Z.tar.xz")" \
+    "parse_stage3_digest extracts BLAKE2B hash with leading *"
+assert_eq "" \
+    "$(parse_stage3_digest "${sample_digests}" "SHA256" "stage3-amd64-desktop-openrc-20261206T170153Z.tar.xz")" \
+    "parse_stage3_digest returns empty when SHA256 section absent"
+rm -f "${sample_digests}"
+
 # 4. make.conf generator
 load_config_file "${REPO_DIR}/config/example.conf"
 MOCK_CPU_CORES=8

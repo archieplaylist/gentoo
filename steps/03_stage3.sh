@@ -13,6 +13,26 @@ parse_stage3_relpath() {
     awk '!/^#/ && NF >= 1 && $1 ~ /\.tar\.xz$/ { print $1; exit }' <<< "${txt_content}"
 }
 
+# Extract the expected digest for <tarball_name> under `# <algo> HASH` in a Gentoo .DIGESTS file
+parse_stage3_digest() {
+    local digests_file="$1"
+    local algo="$2"
+    local tarball_name="$3"
+    awk -v algo="${algo}" -v f="${tarball_name}" '
+        { sub(/\r$/, "") }
+        $0 ~ ("^# " algo " HASH") { in_section=1; next }
+        /^#/ || /^-----/ { in_section=0; next }
+        in_section && NF >= 2 {
+            name = $2
+            sub(/^\*/, "", name)
+            if (name == f) {
+                print $1
+                exit
+            }
+        }
+    ' "${digests_file}"
+}
+
 _fetch_to_stdout() {
     local url="$1"
     if command -v curl >/dev/null 2>&1; then
@@ -41,7 +61,7 @@ step_03_stage3() {
     log_info "Metadata URL: ${latest_url}"
 
     if [[ "${DRY_RUN}" -eq 1 ]]; then
-        log_info "[DRY-RUN] Would fetch ${latest_url}, verify SHA256/GPG digests, and extract Stage3 into ${MOUNTPOINT}."
+        log_info "[DRY-RUN] Would fetch ${latest_url}, verify SHA512/SHA256/GPG digests, and extract Stage3 into ${MOUNTPOINT}."
         return 0
     fi
 
@@ -62,24 +82,47 @@ step_03_stage3() {
     _download_file "${tarball_url}" "${stage3_dir}/${tarball_name}"
     _download_file "${digests_url}" "${stage3_dir}/${tarball_name}.DIGESTS"
 
-    # Verify SHA256 checksum
-    log_info "Verifying SHA256 checksum for ${tarball_name}..."
-    local expected_sha actual_sha
-    expected_sha="$(awk -v f="${tarball_name}" '
-        /^# SHA256 HASH/ { in_sha=1; next }
-        /^#/ { in_sha=0; next }
-        in_sha && $2 == f { print $1; exit }
-    ' "${stage3_dir}/${tarball_name}.DIGESTS")"
+    # Verify checksum (Gentoo .DIGESTS uses SHA512 and BLAKE2B; fall back to SHA256 if present)
+    local digests_file="${stage3_dir}/${tarball_name}.DIGESTS"
+    local tarball_path="${stage3_dir}/${tarball_name}"
+    local expected_hash="" actual_hash="" verified_algo=""
 
-    if [[ -z "${expected_sha}" ]]; then
-        die "Could not find SHA256 entry for ${tarball_name} in .DIGESTS file."
+    if expected_hash="$(parse_stage3_digest "${digests_file}" "SHA512" "${tarball_name}")" && [[ -n "${expected_hash}" ]]; then
+        verified_algo="SHA512"
+        log_info "Verifying SHA512 checksum for ${tarball_name}..."
+        if command -v sha512sum >/dev/null 2>&1; then
+            actual_hash="$(sha512sum "${tarball_path}" | awk '{print $1}')"
+        elif command -v openssl >/dev/null 2>&1; then
+            actual_hash="$(openssl dgst -r -sha512 "${tarball_path}" | awk '{print $1}')"
+        else
+            die "Neither sha512sum nor openssl found to verify SHA512 checksum."
+        fi
+    elif expected_hash="$(parse_stage3_digest "${digests_file}" "SHA256" "${tarball_name}")" && [[ -n "${expected_hash}" ]]; then
+        verified_algo="SHA256"
+        log_info "Verifying SHA256 checksum for ${tarball_name}..."
+        if command -v sha256sum >/dev/null 2>&1; then
+            actual_hash="$(sha256sum "${tarball_path}" | awk '{print $1}')"
+        elif command -v openssl >/dev/null 2>&1; then
+            actual_hash="$(openssl dgst -r -sha256 "${tarball_path}" | awk '{print $1}')"
+        else
+            die "Neither sha256sum nor openssl found to verify SHA256 checksum."
+        fi
+    elif expected_hash="$(parse_stage3_digest "${digests_file}" "BLAKE2B" "${tarball_name}")" && [[ -n "${expected_hash}" ]]; then
+        verified_algo="BLAKE2B"
+        log_info "Verifying BLAKE2B checksum for ${tarball_name}..."
+        if command -v b2sum >/dev/null 2>&1; then
+            actual_hash="$(b2sum "${tarball_path}" | awk '{print $1}')"
+        else
+            die "b2sum not found to verify BLAKE2B checksum."
+        fi
+    else
+        die "Could not find SHA512, SHA256, or BLAKE2B entry for ${tarball_name} in .DIGESTS file."
     fi
 
-    actual_sha="$(sha256sum "${stage3_dir}/${tarball_name}" | awk '{print $1}')"
-    if [[ "${expected_sha}" != "${actual_sha}" ]]; then
-        die "SHA256 mismatch for ${tarball_name}! Expected: ${expected_sha}, Got: ${actual_sha}"
+    if [[ "${expected_hash}" != "${actual_hash}" ]]; then
+        die "${verified_algo} mismatch for ${tarball_name}! Expected: ${expected_hash}, Got: ${actual_hash}"
     fi
-    log_ok "SHA256 checksum verified."
+    log_ok "${verified_algo} checksum verified."
 
     # Optional GPG verification when Gentoo release keyring is present
     if command -v gpg >/dev/null 2>&1; then
@@ -87,13 +130,13 @@ step_03_stage3() {
         if [[ -f "${keyring}" ]]; then
             log_info "Verifying GPG signature on .DIGESTS using ${keyring}..."
             gpg --import "${keyring}" >/dev/null 2>&1 || true
-            if gpg --verify "${stage3_dir}/${tarball_name}.DIGESTS" >/dev/null 2>&1; then
+            if gpg --verify "${digests_file}" >/dev/null 2>&1; then
                 log_ok "GPG signature verified."
             else
-                log_warn "GPG signature verification failed or key untrusted; SHA256 digest passed."
+                log_warn "GPG signature verification failed or key untrusted; ${verified_algo} digest passed."
             fi
         else
-            log_warn "Gentoo OpenPGP keyring not found at ${keyring}; skipping GPG verification (SHA256 verified)."
+            log_warn "Gentoo OpenPGP keyring not found at ${keyring}; skipping GPG verification (${verified_algo} verified)."
         fi
     fi
 
