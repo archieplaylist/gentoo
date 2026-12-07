@@ -38,6 +38,9 @@ enter_chroot_phase() {
         return 0
     fi
 
+    # Ensure partition paths are populated even when 02_disk/04_portage_prep were skipped via --resume
+    compute_partition_paths
+
     local target_dir="${MOUNTPOINT}${CHROOT_WORKDIR}"
     run_cmd mkdir -p "${target_dir}"
     run_cmd cp -r "${script_dir}/lib" "${script_dir}/steps" "${target_dir}/"

@@ -192,6 +192,7 @@ main() {
     fi
 
     # 6. Execute Host Phase (steps 01..04)
+    compute_partition_paths
     run_step "01_preflight"    "Preflight host checks"              step_01_preflight
     run_step "02_disk"         "Partition, encrypt & mount disk"    step_02_disk
     run_step "03_stage3"       "Download, verify & extract Stage3"  step_03_stage3
