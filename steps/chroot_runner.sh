@@ -42,9 +42,13 @@ enter_chroot_phase() {
     run_cmd mkdir -p "${target_dir}"
     run_cmd cp -r "${script_dir}/lib" "${script_dir}/steps" "${target_dir}/"
 
-    # Persist sanitized config and current checkpoint state
+    # Persist sanitized config and current checkpoint state (preserve chroot checkpoints on --resume)
     save_config_file "${target_dir}/install.conf"
-    if [[ -f "${STATE_FILE}" ]]; then
+    if [[ "${RESUME_MODE}" -eq 1 ]] && [[ -f "${target_dir}/state" ]] && [[ -f "${STATE_FILE}" ]]; then
+        local merged_state
+        merged_state="$(awk '!seen[$0]++' "${STATE_FILE}" "${target_dir}/state")"
+        printf '%s\n' "${merged_state}" > "${target_dir}/state"
+    elif [[ -f "${STATE_FILE}" ]]; then
         cp "${STATE_FILE}" "${target_dir}/state"
     else
         touch "${target_dir}/state"
@@ -95,8 +99,8 @@ EOF
     chmod 0755 "${target_dir}/run-in-chroot.sh"
 
     log_info "Entering chroot at ${MOUNTPOINT}..."
-    chroot "${MOUNTPOINT}" /bin/bash "${CHROOT_WORKDIR}/run-in-chroot.sh"
-    local rc=$?
+    local rc=0
+    chroot "${MOUNTPOINT}" /bin/bash "${CHROOT_WORKDIR}/run-in-chroot.sh" || rc=$?
 
     # Sync back checkpoint state and append chroot log to host log
     if [[ -f "${target_dir}/state" ]]; then

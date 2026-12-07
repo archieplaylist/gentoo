@@ -67,7 +67,9 @@ step_05_portage_sync() {
     if [[ "${DRY_RUN}" -eq 1 ]]; then
         log_info "[DRY-RUN] eselect profile set ${profile_pattern}"
     else
-        if eselect profile list | grep -Fq "${profile_pattern}"; then
+        local profile_list
+        profile_list="$(eselect profile list)"
+        if grep -Fq "${profile_pattern}" <<< "${profile_list}"; then
             run_cmd eselect profile set "${profile_pattern}"
         else
             log_warn "Exact profile '${profile_pattern}' not found; keeping Stage3 default profile."

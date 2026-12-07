@@ -23,8 +23,9 @@ EOF
         write_target_file "/etc/locale.gen" "${locale_gen_content}" 0644
         run_cmd locale-gen
         if [[ "${DRY_RUN}" -eq 0 ]]; then
-            local locale_target
-            locale_target="$(eselect locale list | awk -v l="${LOCALE}" 'tolower($2) ~ tolower(l) { gsub(/[\[\]]/, "", $1); print $1; exit }')"
+            local locale_list locale_target
+            locale_list="$(eselect locale list)"
+            locale_target="$(awk -v l="${LOCALE}" 'tolower($2) ~ tolower(l) { gsub(/[\[\]]/, "", $1); print $1; exit }' <<< "${locale_list}")"
             if [[ -n "${locale_target}" ]]; then
                 run_cmd eselect locale set "${locale_target}"
             fi
