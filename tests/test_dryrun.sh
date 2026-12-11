@@ -40,6 +40,11 @@ gpkg_dry_rc=$?
 assert_eq "0" "${gpkg_dry_rc}" "standalone gpkg/install.sh --dry-run exits 0"
 assert_contains "${gpkg_dry_out}" "/opt/gpkg/venv" "standalone dry-run creates /opt/gpkg/venv"
 
+gsvc_dry_out="$(bash "${REPO_DIR}/gsvc/install.sh" --dry-run 2>&1)"
+gsvc_dry_rc=$?
+assert_eq "0" "${gsvc_dry_rc}" "standalone gsvc/install.sh --dry-run exits 0"
+assert_contains "${gsvc_dry_out}" "/opt/gsvc/venv" "standalone dry-run creates /opt/gsvc/venv"
+
 log_contents="$(cat "${tmp_log}")"
 assert_not_contains "${log_contents}" "SuperSecretRoot123!" "log file does not leak root password"
 assert_not_contains "${log_contents}" "SuperSecretUser456!" "log file does not leak user password"

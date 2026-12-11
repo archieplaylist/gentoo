@@ -300,4 +300,17 @@ EOF
             log_warn "gpkg installer script not found at ${gpkg_installer}; skipping gpkg installation."
         fi
     fi
+
+    # 9. Optional gsvc Service Manager TUI (/opt/gsvc/venv + /usr/local/bin/gsvc)
+    if [[ "${ENABLE_SVC_TUI:-yes}" == "yes" ]]; then
+        log_info "Installing gsvc (OpenRC & systemd Service Manager TUI)..."
+        local gsvc_installer="${CHROOT_WORKDIR:-/var/lib/gentoo-installer}/gsvc/install.sh"
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+            log_info "[DRY-RUN] bash ${gsvc_installer} --from-installer"
+        elif [[ -f "${gsvc_installer}" ]]; then
+            run_cmd bash "${gsvc_installer}" --from-installer
+        else
+            log_warn "gsvc installer script not found at ${gsvc_installer}; skipping gsvc installation."
+        fi
+    fi
 }

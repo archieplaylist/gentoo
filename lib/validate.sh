@@ -37,6 +37,7 @@ readonly -a CONFIG_KEYS=(
     ENABLE_DOCKER_ROOTLESS
     ENABLE_FLATPAK
     ENABLE_PKG_TUI
+    ENABLE_SVC_TUI
     AUDIO_STACK
     GPU_DRIVER
     DESKTOP_ENV
@@ -112,6 +113,7 @@ init_default_config() {
     : "${ENABLE_DOCKER_ROOTLESS:="no"}"
     : "${ENABLE_FLATPAK:="no"}"
     : "${ENABLE_PKG_TUI:="yes"}"
+    : "${ENABLE_SVC_TUI:="yes"}"
     : "${AUDIO_STACK:="pipewire"}"
     : "${GPU_DRIVER:="auto"}"
     : "${DESKTOP_ENV:="none"}"
@@ -326,6 +328,7 @@ ENABLE_GAMING="${ENABLE_GAMING}"
 ENABLE_DOCKER_ROOTLESS="${ENABLE_DOCKER_ROOTLESS}"
 ENABLE_FLATPAK="${ENABLE_FLATPAK}"
 ENABLE_PKG_TUI="${ENABLE_PKG_TUI}"
+ENABLE_SVC_TUI="${ENABLE_SVC_TUI}"
 AUDIO_STACK="${AUDIO_STACK}"
 GPU_DRIVER="${GPU_DRIVER}"
 DESKTOP_ENV="${DESKTOP_ENV}"
@@ -573,6 +576,11 @@ validate_config() {
     case "${ENABLE_PKG_TUI:-}" in
         yes|no) ;;
         *) _add_err "Invalid ENABLE_PKG_TUI '${ENABLE_PKG_TUI:-}'. Expected: yes | no." ;;
+    esac
+
+    case "${ENABLE_SVC_TUI:-}" in
+        yes|no) ;;
+        *) _add_err "Invalid ENABLE_SVC_TUI '${ENABLE_SVC_TUI:-}'. Expected: yes | no." ;;
     esac
 
     case "${AUDIO_STACK:-}" in

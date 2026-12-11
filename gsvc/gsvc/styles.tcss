@@ -1,0 +1,151 @@
+/* gsvc Textual stylesheet — Gentoo purple/indigo theme (matching gpkg) */
+
+Screen {
+    background: $surface;
+}
+
+Header {
+    background: #54487a;
+    color: #ffffff;
+}
+
+.toolbar {
+    height: auto;
+    padding: 0 1;
+    margin-bottom: 1;
+    align: left middle;
+}
+
+.toolbar Input {
+    width: 1fr;
+    margin-right: 1;
+}
+
+.toolbar Button {
+    margin-right: 1;
+    min-width: 8;
+}
+
+.filter-bar {
+    height: auto;
+    padding: 0 1;
+    margin-bottom: 1;
+    align: left middle;
+}
+
+.filter-bar Button {
+    margin-right: 1;
+    min-width: 8;
+}
+
+.filter-label {
+    margin-right: 1;
+    color: $text-muted;
+    text-style: bold;
+}
+
+.split-pane {
+    height: 1fr;
+    padding: 0 1;
+}
+
+.table-pane {
+    width: 2fr;
+    height: 1fr;
+    border: solid $primary;
+    margin-right: 1;
+}
+
+.detail-pane {
+    width: 1fr;
+    height: 1fr;
+    border: solid $secondary;
+    padding: 1;
+}
+
+.detail-title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.detail-scroll {
+    height: 1fr;
+    margin-bottom: 1;
+}
+
+.detail-actions {
+    height: auto;
+}
+
+.action-pair {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.action-pair Button {
+    width: 1fr;
+    margin-right: 1;
+}
+
+.log-box {
+    height: 1fr;
+    border: solid $secondary;
+    padding: 0 1;
+}
+
+.editor-area {
+    height: 1fr;
+    border: solid $secondary;
+    margin-bottom: 1;
+}
+
+.status-bar {
+    height: 1;
+    padding: 0 1;
+    color: $text-muted;
+}
+
+/* Modal dialogs */
+ModalScreen {
+    align: center middle;
+}
+
+.modal-card {
+    width: 85%;
+    max-width: 110;
+    height: 82%;
+    background: $panel;
+    border: thick #7a68a6;
+    padding: 1 2;
+}
+
+.modal-card-compact {
+    width: 60%;
+    max-width: 64;
+    height: auto;
+    background: $panel;
+    border: thick #7a68a6;
+    padding: 1 2;
+}
+
+.modal-title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.modal-buttons {
+    height: auto;
+    align: right middle;
+    margin-top: 1;
+}
+
+.modal-buttons Button {
+    margin-left: 1;
+}
+
+.runlevel-list {
+    height: auto;
+    margin: 1 0;
+}

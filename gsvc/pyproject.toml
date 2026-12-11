@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gsvc"
+version = "0.1.0"
+description = "Modern Textual TUI service manager for OpenRC and systemd on Gentoo Linux"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "textual>=1.0.0",
+]
+
+[project.scripts]
+gsvc = "gsvc.app:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["gsvc*"]
+
+[tool.setuptools.package-data]
+gsvc = ["*.tcss"]

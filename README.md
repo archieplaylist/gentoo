@@ -105,3 +105,22 @@ gpkg --demo
 # Uninstall standalone installation
 sudo ./gpkg/install.sh --uninstall
 ```
+
+## Service Manager TUI (`gsvc`)
+
+`gsvc` is installed automatically when `ENABLE_SVC_TUI="yes"` (the default), or can be installed **standalone** on any OpenRC or systemd Linux system:
+
+```bash
+# Standalone install into isolated /opt/gsvc/venv + /usr/local/bin/gsvc
+sudo ./gsvc/install.sh
+
+# Launch live TUI (auto-detects OpenRC or systemd)
+gsvc
+
+# Preview safely on any machine (simulated OpenRC or systemd)
+gsvc --demo-openrc
+gsvc --demo-systemd
+
+# Uninstall standalone installation
+sudo ./gsvc/install.sh --uninstall
+```

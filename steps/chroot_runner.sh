@@ -79,6 +79,9 @@ enter_chroot_phase() {
     if [[ -d "${script_dir}/gpkg" ]]; then
         run_cmd cp -r "${script_dir}/gpkg" "${target_dir}/"
     fi
+    if [[ -d "${script_dir}/gsvc" ]]; then
+        run_cmd cp -r "${script_dir}/gsvc" "${target_dir}/"
+    fi
     if [[ -d "${script_dir}/assets" ]]; then
         run_cmd cp -r "${script_dir}/assets" "${target_dir}/"
     fi

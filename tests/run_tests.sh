@@ -76,7 +76,7 @@ export REPO_DIR
 
 # 1. Bash syntax check on all scripts
 printf '==> Syntax check (bash -n)\n'
-for f in "${REPO_DIR}/gentoo-install.sh" "${REPO_DIR}"/lib/*.sh "${REPO_DIR}"/steps/*.sh "${REPO_DIR}"/tests/*.sh "${REPO_DIR}"/scripts/*.sh "${REPO_DIR}/gpkg/install.sh" "${REPO_DIR}"/assets/scripts/*; do
+for f in "${REPO_DIR}/gentoo-install.sh" "${REPO_DIR}"/lib/*.sh "${REPO_DIR}"/steps/*.sh "${REPO_DIR}"/tests/*.sh "${REPO_DIR}"/scripts/*.sh "${REPO_DIR}/gpkg/install.sh" "${REPO_DIR}/gsvc/install.sh" "${REPO_DIR}"/assets/scripts/*; do
     assert_ok "bash -n $(basename "${f}")" bash -n "${f}"
 done
 
@@ -88,11 +88,14 @@ source "${TESTS_DIR}/test_generators.sh"
 # shellcheck source=tests/test_dryrun.sh
 source "${TESTS_DIR}/test_dryrun.sh"
 
-# 3. Run gpkg Python unit tests if python3 is available
+# 3. Run gpkg and gsvc Python unit tests if python3 is available
 if command -v python3 >/dev/null 2>&1; then
     printf '\n==> Running gpkg Python unit tests\n'
     assert_ok "python3 -m unittest discover -s gpkg/tests" \
         python3 -m unittest discover -s "${REPO_DIR}/gpkg/tests"
+    printf '\n==> Running gsvc Python unit tests\n'
+    assert_ok "python3 -m unittest discover -s gsvc/tests" \
+        python3 -m unittest discover -s "${REPO_DIR}/gsvc/tests"
 fi
 
 printf '\n========================================\n'
