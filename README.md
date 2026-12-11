@@ -4,9 +4,10 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
 
 ## Features
 
-- **Hybrid Workflow (`archinstall`-style)**:
-  - Interactive TUI wizard (`dialog` / `whiptail` with automatic pure-Bash ANSI fallback) that exports a reusable `gentoo-install.conf`.
-  - Unattended / repeatable installs via `--config <file>`.
+- **Hybrid Workflow (`archinstall` + NixOS-style per-host profiles)**:
+  - Layered per-host configurations: `config/common.conf` (shared OpenRC defaults) + `config/hosts/{desktop,laptop,work,vm}.conf` (host overrides, invoked with `--host <name>`).
+  - Live system re-apply (`--host <name> --apply`) to sync optimizations, firewall rules, services, app groups, Flatpaks, and user dotfiles on an already-installed Gentoo machine without touching disks or Stage3.
+  - Interactive TUI wizard (`dialog` / `whiptail` with automatic pure-Bash ANSI fallback) that exports a reusable `gentoo-install.conf`, plus standalone `--config <file>` support.
 - **Disk, Filesystems & Encryption**:
   - Whole-disk UEFI GPT auto-partitioning (`EFI` + optional swap/zram + root).
   - `ext4`, `XFS`, or `Btrfs` (standard subvolumes `@`, `@home`, `@var_log`, `@var_cache`, `@snapshots` with `zstd` compression).
@@ -49,6 +50,13 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
 
 # 5. Resume after a transient network/emerge interruption
 ./gentoo-install.sh --config my-host.conf --resume
+
+# 6. Fresh install using a layered per-host profile (desktop | laptop | work | vm)
+./gentoo-install.sh --host work --dry-run
+./gentoo-install.sh --host work
+
+# 7. Live re-apply on an existing Gentoo system (syncs optimizations, apps, flatpaks & dotfiles)
+sudo ./gentoo-install.sh --host work --apply
 ```
 
 ### Unattended Password Injection

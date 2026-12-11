@@ -25,6 +25,12 @@ generate_make_conf() {
     if [[ "${ENABLE_PRINTING:-no}" == "yes" ]]; then
         use_flags+=(cups zeroconf)
     fi
+    if [[ "${ENABLE_BLUETOOTH:-no}" == "yes" ]]; then
+        use_flags+=(bluetooth)
+    fi
+    if [[ "${effective_gpu}" == "intel" || "${effective_gpu}" == "amdgpu" ]]; then
+        use_flags+=(vaapi)
+    fi
     if [[ "${DESKTOP_ENV}" == "plasma" || "${DESKTOP_ENV}" == "gnome" ]]; then
         use_flags+=(wayland)
     fi
@@ -115,6 +121,17 @@ EOF
         cat <<EOF
 UUID=${swap_uuid}                         none            swap    sw                                                      0 0
 EOF
+    fi
+
+    if [[ -n "${EXTRA_FSTAB_ENTRIES:-}" ]]; then
+        local entry
+        local -a entries=()
+        IFS=';' read -r -a entries <<< "${EXTRA_FSTAB_ENTRIES}"
+        for entry in "${entries[@]}"; do
+            entry="${entry#"${entry%%[![:space:]]*}"}"
+            entry="${entry%"${entry##*[![:space:]]}"}"
+            [[ -n "${entry}" ]] && printf '%s\n' "${entry}"
+        done
     fi
 }
 

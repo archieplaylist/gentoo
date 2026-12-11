@@ -1,0 +1,10 @@
+{
+  "theme": "dark",
+  "thinking": "high",
+  "defaultProjectTrust": "ask",
+  "enableInstallTelemetry": false,
+  "packages": [
+    "npm:pi-web-access",
+    "npm:pi-memory"
+  ]
+}

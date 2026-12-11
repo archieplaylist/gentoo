@@ -17,8 +17,14 @@ source "${REPO_DIR}/steps/03_stage3.sh"
 source "${REPO_DIR}/steps/04_portage_prep.sh"
 # shellcheck source=steps/08_bootloader.sh
 source "${REPO_DIR}/steps/08_bootloader.sh"
+# shellcheck source=steps/09_network_audio.sh
+source "${REPO_DIR}/steps/09_network_audio.sh"
 # shellcheck source=steps/10_desktop.sh
 source "${REPO_DIR}/steps/10_desktop.sh"
+# shellcheck source=steps/10b_optimizations.sh
+source "${REPO_DIR}/steps/10b_optimizations.sh"
+# shellcheck source=steps/10c_apps_home.sh
+source "${REPO_DIR}/steps/10c_apps_home.sh"
 
 # 1. Partition path naming
 assert_eq "/dev/sda1" "$(part_path /dev/sda 1)" "part_path SATA disk"
@@ -163,3 +169,51 @@ assert_contains "${docker_openrc}" 'command="/usr/bin/dockerd-rootless.sh"' "Ope
 docker_systemd="$(generate_docker_rootless_systemd_unit)"
 assert_contains "${docker_systemd}" "ExecStart=/usr/bin/dockerd-rootless.sh" "systemd docker-rootless unit starts dockerd-rootless.sh"
 assert_contains "${docker_systemd}" "WantedBy=default.target" "systemd docker-rootless unit wanted by default.target"
+
+# 12. NixOS-adapted system optimization generators
+load_host_config "desktop" "${REPO_DIR}"
+sysctl_gaming="$(generate_sysctl_conf)"
+assert_contains "${sysctl_gaming}" "vm.swappiness = 180" "sysctl sets swappiness=180 for zram"
+assert_contains "${sysctl_gaming}" "vm.vfs_cache_pressure = 50" "sysctl keeps vfs_cache_pressure=50"
+assert_contains "${sysctl_gaming}" "vm.max_map_count = 1048576" "sysctl sets vm.max_map_count for gaming"
+
+cmd_gaming="$(generate_kernel_cmdline "ROOT-222" "")"
+assert_contains "${cmd_gaming}" "split_lock_detect=off" "gaming kernel cmdline includes split_lock_detect=off"
+
+load_host_config "work" "${REPO_DIR}"
+nft_work="$(generate_nftables_conf)"
+assert_contains "${nft_work}" "policy drop;" "nftables defaults to drop input"
+assert_contains "${nft_work}" "53317" "nftables opens LocalSend 53317 on desktop hosts"
+assert_contains "${nft_work}" "47984" "nftables opens Sunshine ports when enabled"
+assert_contains "${nft_work}" "80, 2575" "nftables opens work TCP ports 80 and 2575"
+
+fstab_work="$(generate_fstab "EFI-111" "ROOT-222" "")"
+assert_contains "${fstab_work}" "/mnt/datafile" "work fstab includes EXTRA_FSTAB_ENTRIES /mnt/datafile"
+
+load_host_config "vm" "${REPO_DIR}"
+assert_eq "25" "$(resolve_zram_percent)" "VM resolves zram to 25% of RAM"
+load_host_config "work" "${REPO_DIR}"
+assert_eq "100" "$(resolve_zram_percent)" "bare-metal host resolves zram to 100% of RAM"
+
+gm_ini="$(generate_gamemode_ini)"
+assert_contains "${gm_ini}" "renice=-5" "gamemode.ini sets renice=-5"
+assert_contains "${gm_ini}" "powerprofilesctl set performance" "gamemode.ini hooks powerprofilesctl"
+
+pw_ll="$(generate_pipewire_lowlatency_conf)"
+assert_contains "${pw_ll}" "default.clock.quantum = 128" "pipewire low-latency sets 128 quantum"
+
+lid_conf="$(generate_laptop_logind_conf)"
+assert_contains "${lid_conf}" "HandleLidSwitchExternalPower=ignore" "laptop logind ignores lid on AC power"
+
+# 13. App group package & flatpak resolver
+load_host_config "work" "${REPO_DIR}"
+resolve_app_group_packages
+assert_contains "${RESOLVED_PORTAGE_PKGS[*]}" "www-client/firefox-bin" "work resolves firefox-bin"
+assert_contains "${RESOLVED_PORTAGE_PKGS[*]}" "dev-db/dbeaver-bin" "work resolves dbeaver-bin"
+assert_contains "${RESOLVED_GURU_PKGS[*]}" "dev-vcs/lazygit" "work resolves lazygit from GURU"
+assert_contains "${RESOLVED_FLATPAK_APPS[*]}" "rest.insomnia.Insomnia" "work resolves Insomnia flatpak"
+assert_contains "${RESOLVED_FLATPAK_APPS[*]}" "org.onlyoffice.desktopeditors" "work resolves OnlyOffice flatpak"
+
+bashrc_work="$(generate_user_bashrc_snippet)"
+assert_contains "${bashrc_work}" "websvr-restart" "work bashrc snippet includes websvr-restart alias"
+assert_contains "${bashrc_work}" "PI_TELEMETRY" "AI-enabled host exports PI_TELEMETRY=0"

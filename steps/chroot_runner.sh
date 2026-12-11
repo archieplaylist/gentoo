@@ -20,13 +20,45 @@ run_chroot_steps() {
     source "${base_dir}/steps/09_network_audio.sh"
     # shellcheck source=steps/10_desktop.sh
     source "${base_dir}/steps/10_desktop.sh"
+    # shellcheck source=steps/10b_optimizations.sh
+    source "${base_dir}/steps/10b_optimizations.sh"
+    # shellcheck source=steps/10c_apps_home.sh
+    source "${base_dir}/steps/10c_apps_home.sh"
 
-    run_step "05_portage_sync"  "Sync Portage tree, profile & @world"     step_05_portage_sync
-    run_step "06_system_base"   "Configure locale, timezone, users & fw"  step_06_system_base
-    run_step "07_kernel"        "Install distribution kernel & dracut"    step_07_kernel
-    run_step "08_bootloader"    "Install & configure UEFI bootloader"     step_08_bootloader
-    run_step "09_network_audio" "Configure networking, audio & services"  step_09_network_audio
-    run_step "10_desktop"       "Install GPU drivers & desktop stack"     step_10_desktop
+    export INSTALLER_ASSETS_DIR="${base_dir}/assets"
+
+    run_step "05_portage_sync"    "Sync Portage tree, profile & @world"        step_05_portage_sync
+    run_step "06_system_base"     "Configure locale, timezone, users & fw"     step_06_system_base
+    run_step "07_kernel"          "Install distribution kernel & dracut"       step_07_kernel
+    run_step "08_bootloader"      "Install & configure UEFI bootloader"        step_08_bootloader
+    run_step "09_network_audio"   "Configure networking, audio & services"     step_09_network_audio
+    run_step "10_desktop"         "Install GPU drivers & desktop stack"        step_10_desktop
+    run_step "10b_optimizations"  "Apply system optimizations & services"      step_10b_optimizations
+    run_step "10c_apps_home"      "Install app groups, flatpaks & home config" step_10c_apps_home
+}
+
+# Live re-apply mode (--apply): sync services, desktop, optimizations, app groups, and dotfiles on /
+run_apply_steps() {
+    local base_dir="$1"
+
+    # shellcheck source=steps/05_portage_sync.sh
+    source "${base_dir}/steps/05_portage_sync.sh"
+    # shellcheck source=steps/09_network_audio.sh
+    source "${base_dir}/steps/09_network_audio.sh"
+    # shellcheck source=steps/10_desktop.sh
+    source "${base_dir}/steps/10_desktop.sh"
+    # shellcheck source=steps/10b_optimizations.sh
+    source "${base_dir}/steps/10b_optimizations.sh"
+    # shellcheck source=steps/10c_apps_home.sh
+    source "${base_dir}/steps/10c_apps_home.sh"
+
+    export CHROOT_WORKDIR="${base_dir}"
+    export INSTALLER_ASSETS_DIR="${base_dir}/assets"
+
+    run_step "apply_network_audio" "Sync networking, zram, audio & printing"    step_09_network_audio
+    run_step "apply_desktop"       "Sync GPU, desktop, gaming, docker & flatpak" step_10_desktop
+    run_step "apply_optimizations" "Sync system optimizations & services"       step_10b_optimizations
+    run_step "apply_apps_home"     "Sync app groups, flatpaks & home config"    step_10c_apps_home
 }
 
 enter_chroot_phase() {
@@ -46,6 +78,9 @@ enter_chroot_phase() {
     run_cmd cp -r "${script_dir}/lib" "${script_dir}/steps" "${target_dir}/"
     if [[ -d "${script_dir}/gpkg" ]]; then
         run_cmd cp -r "${script_dir}/gpkg" "${target_dir}/"
+    fi
+    if [[ -d "${script_dir}/assets" ]]; then
+        run_cmd cp -r "${script_dir}/assets" "${target_dir}/"
     fi
 
     # Persist sanitized config and current checkpoint state (preserve chroot checkpoints on --resume)

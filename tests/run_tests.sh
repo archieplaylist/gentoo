@@ -76,7 +76,7 @@ export REPO_DIR
 
 # 1. Bash syntax check on all scripts
 printf '==> Syntax check (bash -n)\n'
-for f in "${REPO_DIR}/gentoo-install.sh" "${REPO_DIR}"/lib/*.sh "${REPO_DIR}"/steps/*.sh "${REPO_DIR}"/tests/*.sh "${REPO_DIR}"/scripts/*.sh "${REPO_DIR}/gpkg/install.sh"; do
+for f in "${REPO_DIR}/gentoo-install.sh" "${REPO_DIR}"/lib/*.sh "${REPO_DIR}"/steps/*.sh "${REPO_DIR}"/tests/*.sh "${REPO_DIR}"/scripts/*.sh "${REPO_DIR}/gpkg/install.sh" "${REPO_DIR}"/assets/scripts/*; do
     assert_ok "bash -n $(basename "${f}")" bash -n "${f}"
 done
 

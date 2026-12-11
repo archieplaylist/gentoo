@@ -146,7 +146,7 @@ DISPLAY_MANAGER="greetd"
 assert_fail "reject removed DISPLAY_MANAGER=greetd" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "Expected: auto | sddm | gdm | lightdm | none." "removed greetd error"
 
-# 13. ENABLE_DOCKER_ROOTLESS validation & work.conf check
+# 13. ENABLE_DOCKER_ROOTLESS validation
 load_config_file "${REPO_DIR}/config/example.conf"
 assert_eq "no" "${ENABLE_DOCKER_ROOTLESS}" "example.conf defaults ENABLE_DOCKER_ROOTLESS=no"
 ENABLE_DOCKER_ROOTLESS="yes"
@@ -154,12 +154,6 @@ assert_ok "accept ENABLE_DOCKER_ROOTLESS=yes" validate_config
 ENABLE_DOCKER_ROOTLESS="invalid"
 assert_fail "reject invalid ENABLE_DOCKER_ROOTLESS=invalid" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ENABLE_DOCKER_ROOTLESS" "invalid ENABLE_DOCKER_ROOTLESS error"
-
-assert_ok "load config/work.conf" load_config_file "${REPO_DIR}/config/work.conf"
-assert_ok "validate config/work.conf" validate_config
-assert_eq "0" "${#VALIDATION_ERRORS[@]}" "work.conf has 0 validation errors"
-assert_eq "yes" "${ENABLE_DOCKER_ROOTLESS}" "work.conf enables rootless docker"
-assert_eq "yes" "${ENABLE_FLATPAK}" "work.conf enables flatpak"
 
 # 14. ENABLE_FLATPAK validation
 load_config_file "${REPO_DIR}/config/example.conf"
@@ -169,3 +163,38 @@ assert_ok "accept ENABLE_FLATPAK=yes" validate_config
 ENABLE_FLATPAK="invalid"
 assert_fail "reject invalid ENABLE_FLATPAK=invalid" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ENABLE_FLATPAK" "invalid ENABLE_FLATPAK error"
+
+# 15. Layered per-host configs (common.conf + config/hosts/*.conf)
+for h in desktop laptop work vm; do
+    assert_ok "load_host_config ${h}" load_host_config "${h}" "${REPO_DIR}"
+    assert_ok "validate host ${h}" validate_config
+    assert_eq "0" "${#VALIDATION_ERRORS[@]}" "host ${h} has 0 validation errors"
+    assert_eq "openrc" "${INIT_SYSTEM}" "host ${h} defaults to OpenRC"
+    assert_eq "mario" "${USERNAME}" "host ${h} inherits USERNAME=mario from common.conf"
+done
+
+load_host_config "work" "${REPO_DIR}"
+assert_eq "central8" "${HOSTNAME}" "work host sets HOSTNAME=central8"
+assert_eq "plasma" "${DESKTOP_ENV}" "work host uses plasma"
+assert_eq "yes" "${ENABLE_DOCKER_ROOTLESS}" "work host enables rootless docker"
+assert_eq "yes" "${ENABLE_FLATPAK}" "work host enables flatpak"
+assert_eq "80 2575" "${FIREWALL_TCP_PORTS}" "work host opens TCP 80 and 2575"
+assert_contains "${FLATPAK_APPS}" "org.localsend.localsend_app" "work host inherits base flatpaks from common.conf"
+assert_contains "${FLATPAK_APPS}" "rest.insomnia.Insomnia" "work host appends Insomnia via +="
+assert_contains "${EXTRA_FSTAB_ENTRIES}" "/mnt/datafile" "work host defines /mnt/datafile extra mount"
+
+load_host_config "vm" "${REPO_DIR}"
+assert_eq "nixvms" "${HOSTNAME}" "vm host sets HOSTNAME=nixvms"
+assert_eq "yes" "${IS_VM}" "vm host sets IS_VM=yes"
+assert_eq "no" "${ENABLE_PRINTING}" "vm host overrides ENABLE_PRINTING=no"
+
+# Invalid firewall port & ZRAM_PERCENT rejected
+load_host_config "work" "${REPO_DIR}"
+FIREWALL_TCP_PORTS="notaport"
+assert_fail "reject invalid FIREWALL_TCP_PORTS" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Invalid port token" "invalid firewall port error"
+
+load_host_config "work" "${REPO_DIR}"
+ZRAM_PERCENT="500"
+assert_fail "reject ZRAM_PERCENT > 200" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ZRAM_PERCENT" "invalid ZRAM_PERCENT error"

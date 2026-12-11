@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# stream [tailscale|sunshine] on|off|status — tailscale + sunshine together.
+# Supports both OpenRC (default on Gentoo hosts) and systemd.
+# Both stay off by default; this script wakes/starts or stops them on demand.
+set -euo pipefail
+
+is_systemd() {
+    [[ -d /run/systemd/system ]]
+}
+
+daemon_on() {
+    if is_systemd; then
+        systemctl is-active --quiet tailscaled
+    else
+        rc-service tailscaled status >/dev/null 2>&1
+    fi
+}
+
+ts_up() {
+    tailscale status >/dev/null 2>&1
+}
+
+stream_on() {
+    if is_systemd; then
+        systemctl --user is-active --quiet sunshine
+    else
+        pgrep -u "$(id -u)" -x sunshine >/dev/null 2>&1
+    fi
+}
+
+ts_on() {
+    if daemon_on; then
+        echo "tailscaled: already running"
+    else
+        if is_systemd; then
+            sudo systemctl start tailscaled
+        else
+            sudo rc-service tailscaled start
+        fi
+        echo "tailscaled: started"
+    fi
+    if ts_up; then
+        echo "tailscale: already up"
+    else
+        sudo tailscale up
+        echo "tailscale: up"
+    fi
+}
+
+ts_off() {
+    if ts_up; then
+        sudo tailscale down
+        echo "tailscale: down"
+    else
+        echo "tailscale: already down"
+    fi
+    if daemon_on; then
+        if is_systemd; then
+            sudo systemctl stop tailscaled
+        else
+            sudo rc-service tailscaled stop
+        fi
+        echo "tailscaled: stopped"
+    else
+        echo "tailscaled: already stopped"
+    fi
+}
+
+ts_status() {
+    echo -n "tailscaled: "
+    if is_systemd; then
+        systemctl is-active tailscaled || true
+    else
+        if daemon_on; then echo "started"; else echo "stopped"; fi
+    fi
+    tailscale status || true
+}
+
+sun_on() {
+    if stream_on; then
+        echo "sunshine: already running"
+    else
+        if is_systemd; then
+            systemctl --user start sunshine
+        else
+            mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}"
+            nohup sunshine >"${XDG_STATE_HOME:-$HOME/.local/state}/sunshine.log" 2>&1 &
+        fi
+        echo "sunshine: started"
+    fi
+}
+
+sun_off() {
+    if stream_on; then
+        if is_systemd; then
+            systemctl --user stop sunshine
+        else
+            pkill -u "$(id -u)" -x sunshine || true
+        fi
+        echo "sunshine: stopped"
+    else
+        echo "sunshine: already stopped"
+    fi
+}
+
+sun_status() {
+    echo -n "sunshine: "
+    if is_systemd; then
+        systemctl --user is-active sunshine || true
+    else
+        if stream_on; then echo "running"; else echo "stopped"; fi
+    fi
+}
+
+usage() {
+    cat >&2 <<EOF
+usage: stream [tailscale|sunshine] on|off|status|help
+
+  stream on              start tailscale (daemon + up) and sunshine
+  stream off             stop sunshine, take tailscale down, stop daemon
+  stream status          show both states (default, no args)
+  stream tailscale on    start daemon + tailscale up (no sunshine)
+  stream sunshine off    stop sunshine only (tailnet stays up)
+  stream help            show this help
+EOF
+    return 1
+}
+
+target="all"
+action="status"
+case "${1:-status}" in
+    on | off | status) action="$1" ;;
+    tailscale | sunshine) target="$1"; action="${2:-status}" ;;
+    help | -h | --help) usage 2>&1 || true; exit 0 ;;
+    *) usage ;;
+esac
+case "${action}" in on | off | status) ;; *) usage ;; esac
+
+if [[ "${target}" == "all" ]]; then
+    if [[ "${action}" == "on" ]]; then
+        ts_on
+        sun_on
+    elif [[ "${action}" == "off" ]]; then
+        sun_off
+        ts_off
+    else
+        ts_status
+        sun_status
+    fi
+elif [[ "${target}" == "tailscale" ]]; then
+    "ts_${action}"
+else
+    "sun_${action}"
+fi

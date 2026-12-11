@@ -19,6 +19,10 @@ generate_kernel_cmdline() {
         params+=("rootflags=subvol=@")
     fi
 
+    if is_gaming_enabled; then
+        params+=("split_lock_detect=off")
+    fi
+
     params+=("rw" "quiet")
     printf '%s' "${params[*]}"
 }

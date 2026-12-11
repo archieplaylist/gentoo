@@ -101,7 +101,7 @@ step_10_desktop() {
     fi
 
     # Pre-seed 32-bit multilib GPU/Vulkan/PipeWire USE flags before emerging drivers
-    if [[ "${ENABLE_GAMING:-no}" == "yes" ]]; then
+    if is_gaming_enabled; then
         local gaming_use
         gaming_use="$(generate_gaming_package_use "${effective_gpu}")"
         write_target_file "/etc/portage/package.use/gaming" "${gaming_use}" 0644
@@ -112,7 +112,15 @@ step_10_desktop() {
             log_info "Installing proprietary NVIDIA drivers..."
             run_cmd emerge --noreplace x11-drivers/nvidia-drivers
             ;;
-        amdgpu|intel|nouveau|virtio|vmware)
+        intel)
+            log_info "Installing Mesa + Intel VA-API media drivers..."
+            local intel_pkgs=(media-libs/mesa media-libs/libva-intel-media-driver)
+            if is_gaming_enabled; then
+                intel_pkgs+=(dev-libs/intel-compute-runtime)
+            fi
+            run_cmd emerge --noreplace "${intel_pkgs[@]}" || run_cmd emerge --noreplace media-libs/mesa
+            ;;
+        amdgpu|nouveau|virtio|vmware)
             log_info "Installing Mesa graphics stack for ${effective_gpu}..."
             run_cmd emerge --noreplace media-libs/mesa
             ;;
@@ -182,9 +190,9 @@ step_10_desktop() {
             ;;
     esac
 
-    # 4. Optional Native Gaming stack (steam-overlay + Vulkan + GameMode + MangoHud)
-    if [[ "${ENABLE_GAMING:-no}" == "yes" ]]; then
-        log_info "Configuring native gaming stack (steam-overlay, Vulkan, GameMode, MangoHud, Steam)..."
+    # 4. Optional Native Gaming stack (steam-overlay + Vulkan + GameMode + MangoHud + gamescope)
+    if is_gaming_enabled; then
+        log_info "Configuring native gaming stack (steam-overlay, Vulkan, GameMode, MangoHud, gamescope, Steam)..."
 
         local gaming_keywords
         gaming_keywords="$(cat <<EOF
@@ -192,6 +200,7 @@ games-util/steam-launcher ~amd64
 games-util/steam-devices ~amd64
 games-util/mangohud ~amd64
 games-util/gamemode ~amd64
+gui-wm/gamescope ~amd64
 EOF
 )"
         write_target_file "/etc/portage/package.accept_keywords/gaming" "${gaming_keywords}" 0644
@@ -205,13 +214,15 @@ EOF
             media-libs/vulkan-loader \
             games-util/gamemode \
             games-util/mangohud \
+            gui-wm/gamescope \
             games-util/steam-devices \
             games-util/steam-launcher
 
         if [[ "${DRY_RUN}" -eq 1 ]]; then
-            log_info "[DRY-RUN] usermod -aG gamemode ${USERNAME}"
-        elif getent group gamemode >/dev/null 2>&1; then
-            run_cmd usermod -aG gamemode "${USERNAME}" || true
+            log_info "[DRY-RUN] usermod -aG gamemode,input ${USERNAME}"
+        else
+            getent group gamemode >/dev/null 2>&1 && { run_cmd usermod -aG gamemode "${USERNAME}" || true; }
+            getent group input >/dev/null 2>&1 && { run_cmd usermod -aG input "${USERNAME}" || true; }
         fi
     fi
 

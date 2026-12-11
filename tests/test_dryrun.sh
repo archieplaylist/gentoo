@@ -45,4 +45,49 @@ assert_not_contains "${log_contents}" "SuperSecretRoot123!" "log file does not l
 assert_not_contains "${log_contents}" "SuperSecretUser456!" "log file does not leak user password"
 assert_not_contains "${log_contents}" "SuperSecretLuks789!" "log file does not leak LUKS passphrase"
 
+# Layered per-host --dry-run tests (all 4 hosts)
+for h in desktop laptop work vm; do
+    host_dry_out="$(
+        MOCK_UEFI=1 \
+        MOCK_CPU_CORES=4 \
+        MOCK_RAM_GIB=8 \
+        MOCK_CPU_VENDOR=intel \
+        MOCK_GPU_DRIVER=intel \
+        STATE_FILE="${tmp_state}" \
+        GENTOO_ROOT_PASS="Secret1" \
+        GENTOO_USER_PASS="Secret2" \
+        GENTOO_LUKS_PASS="Secret3" \
+        bash "${REPO_DIR}/gentoo-install.sh" \
+            --host "${h}" \
+            --dry-run \
+            --yes \
+            --log "${tmp_log}" 2>&1
+    )"
+    host_rc=$?
+    assert_eq "0" "${host_rc}" "--host ${h} --dry-run exits 0"
+    assert_contains "${host_dry_out}" "Apply system optimizations & services" "--host ${h} reaches step 10b_optimizations"
+    assert_contains "${host_dry_out}" "Install app groups, flatpaks & home config" "--host ${h} reaches step 10c_apps_home"
+done
+
+# Live --apply --dry-run test (skips disk wipe & stage3, syncs optimizations/apps/dotfiles)
+apply_dry_out="$(
+    MOCK_CPU_CORES=4 \
+    MOCK_RAM_GIB=8 \
+    MOCK_CPU_VENDOR=intel \
+    MOCK_GPU_DRIVER=intel \
+    STATE_FILE="${tmp_state}" \
+    bash "${REPO_DIR}/gentoo-install.sh" \
+        --host work \
+        --apply \
+        --dry-run \
+        --log "${tmp_log}" 2>&1
+)"
+apply_rc=$?
+assert_eq "0" "${apply_rc}" "--host work --apply --dry-run exits 0"
+assert_contains "${apply_dry_out}" "LIVE APPLY DRY-RUN" "--apply summary reports live apply mode"
+assert_not_contains "${apply_dry_out}" "Partition, encrypt & mount disk" "--apply skips disk partitioning"
+assert_contains "${apply_dry_out}" "Sync system optimizations & services" "--apply runs optimizations sync"
+assert_contains "${apply_dry_out}" "Sync app groups, flatpaks & home config" "--apply runs app groups & dotfiles sync"
+assert_contains "${apply_dry_out}" "Live apply completed for host 'central8'" "--apply finishes cleanly"
+
 rm -f "${tmp_log}" "${tmp_state}"

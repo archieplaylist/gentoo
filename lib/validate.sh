@@ -42,6 +42,40 @@ readonly -a CONFIG_KEYS=(
     DESKTOP_ENV
     DISPLAY_MANAGER
     EXTRA_PACKAGES
+    IS_VM
+    ENABLE_LAPTOP
+    GIT_NAME
+    GIT_EMAIL
+    SSH_PASSWORD_AUTH
+    SSH_AUTHORIZED_KEYS
+    ENABLE_OPTIMIZATIONS
+    ENABLE_FIREWALL
+    FIREWALL_TCP_PORTS
+    FIREWALL_UDP_PORTS
+    ZRAM_PERCENT
+    EXTRA_FSTAB_ENTRIES
+    ENABLE_TAILSCALE
+    ENABLE_SMARTD
+    ENABLE_VIRT_MANAGER
+    ENABLE_VIRTUALBOX
+    ENABLE_SUNSHINE
+    ENABLE_MOONLIGHT
+    ENABLE_EASYEFFECTS
+    ENABLE_VM_GUEST
+    ENABLE_BLUETOOTH
+    APP_GROUP_BASE
+    APP_GROUP_BROWSERS
+    APP_GROUP_MEDIA
+    APP_GROUP_OFFICE
+    APP_GROUP_COMMS
+    APP_GROUP_EDITOR
+    APP_GROUP_DEV
+    APP_GROUP_GAMING
+    APP_GROUP_WORK
+    APP_GROUP_AI
+    FLATPAK_APPS
+    ENABLE_HOME_CONFIGS
+    WORK_ALIASES
 )
 
 VALIDATION_ERRORS=()
@@ -83,6 +117,53 @@ init_default_config() {
     : "${DESKTOP_ENV:="none"}"
     : "${DISPLAY_MANAGER:="auto"}"
     : "${EXTRA_PACKAGES:=""}"
+    : "${IS_VM:="no"}"
+    : "${ENABLE_LAPTOP:="no"}"
+    : "${GIT_NAME:=""}"
+    : "${GIT_EMAIL:=""}"
+    : "${SSH_PASSWORD_AUTH:="no"}"
+    : "${SSH_AUTHORIZED_KEYS:=""}"
+    : "${ENABLE_OPTIMIZATIONS:="yes"}"
+    : "${ENABLE_FIREWALL:="no"}"
+    : "${FIREWALL_TCP_PORTS:=""}"
+    : "${FIREWALL_UDP_PORTS:=""}"
+    : "${ZRAM_PERCENT:="auto"}"
+    : "${EXTRA_FSTAB_ENTRIES:=""}"
+    : "${ENABLE_TAILSCALE:="no"}"
+    : "${ENABLE_SMARTD:="no"}"
+    : "${ENABLE_VIRT_MANAGER:="no"}"
+    : "${ENABLE_VIRTUALBOX:="no"}"
+    : "${ENABLE_SUNSHINE:="no"}"
+    : "${ENABLE_MOONLIGHT:="no"}"
+    : "${ENABLE_EASYEFFECTS:="no"}"
+    : "${ENABLE_VM_GUEST:="no"}"
+    : "${ENABLE_BLUETOOTH:="no"}"
+    : "${APP_GROUP_BASE:="no"}"
+    : "${APP_GROUP_BROWSERS:="no"}"
+    : "${APP_GROUP_MEDIA:="no"}"
+    : "${APP_GROUP_OFFICE:="no"}"
+    : "${APP_GROUP_COMMS:="no"}"
+    : "${APP_GROUP_EDITOR:="no"}"
+    : "${APP_GROUP_DEV:="no"}"
+    : "${APP_GROUP_GAMING:="no"}"
+    : "${APP_GROUP_WORK:="no"}"
+    : "${APP_GROUP_AI:="no"}"
+    : "${FLATPAK_APPS:=""}"
+    : "${ENABLE_HOME_CONFIGS:="no"}"
+    : "${WORK_ALIASES:="no"}"
+}
+
+# Reset all config variables so successive loads start cleanly
+reset_config_vars() {
+    local k
+    for k in "${CONFIG_KEYS[@]}"; do
+        unset "${k}"
+    done
+    init_default_config
+}
+
+is_gaming_enabled() {
+    [[ "${ENABLE_GAMING:-no}" == "yes" || "${APP_GROUP_GAMING:-no}" == "yes" ]]
 }
 
 _is_allowed_key() {
@@ -94,18 +175,16 @@ _is_allowed_key() {
     return 1
 }
 
-# Safely parse a KEY="VALUE" config file without executing arbitrary shell code
-load_config_file() {
+# Safely parse a KEY="VALUE" (or KEY+="VALUE") config file without executing arbitrary shell code
+_parse_config_file() {
     local file="$1"
     if [[ ! -f "${file}" ]]; then
         log_error "Config file not found: ${file}"
         return 1
     fi
 
-    init_default_config
-
     local line_no=0
-    local line key val
+    local line key op val cur
     while IFS= read -r line || [[ -n "${line}" ]]; do
         line_no=$(( line_no + 1 ))
         # Strip trailing CR if present
@@ -114,9 +193,10 @@ load_config_file() {
         [[ "${line}" =~ ^[[:space:]]*$ ]] && continue
         [[ "${line}" =~ ^[[:space:]]*# ]] && continue
 
-        if [[ "${line}" =~ ^[[:space:]]*([A-Z0-9_]+)=(.*)$ ]]; then
+        if [[ "${line}" =~ ^[[:space:]]*([A-Z0-9_]+)(\+?=)(.*)$ ]]; then
             key="${BASH_REMATCH[1]}"
-            val="${BASH_REMATCH[2]}"
+            op="${BASH_REMATCH[2]}"
+            val="${BASH_REMATCH[3]}"
             if ! _is_allowed_key "${key}"; then
                 log_error "Unknown config key '${key}' at ${file}:${line_no}"
                 return 1
@@ -132,13 +212,69 @@ load_config_file() {
                 val="${val#"${val%%[![:space:]]*}"}"
                 val="${val%"${val##*[![:space:]]}"}"
             fi
-            printf -v "${key}" '%s' "${val}"
+            if [[ "${op}" == "+=" ]]; then
+                cur="${!key:-}"
+                # Trim leading whitespace on appended fragment and join cleanly
+                val="${val#"${val%%[![:space:]]*}"}"
+                if [[ -n "${cur}" && -n "${val}" ]]; then
+                    printf -v "${key}" '%s %s' "${cur}" "${val}"
+                elif [[ -n "${val}" ]]; then
+                    printf -v "${key}" '%s' "${val}"
+                fi
+            else
+                printf -v "${key}" '%s' "${val}"
+            fi
         else
             log_error "Malformed config line at ${file}:${line_no}: ${line}"
             return 1
         fi
     done < "${file}"
 
+    return 0
+}
+
+# Load a standalone configuration file (resets to defaults first)
+load_config_file() {
+    local file="$1"
+    reset_config_vars
+    _parse_config_file "${file}"
+}
+
+# List available host profile names under config/hosts/*.conf
+list_available_hosts() {
+    local repo_dir="$1"
+    local hosts_dir="${repo_dir}/config/hosts"
+    local f name
+    local names=()
+    if [[ -d "${hosts_dir}" ]]; then
+        for f in "${hosts_dir}"/*.conf; do
+            [[ -f "${f}" ]] || continue
+            name="$(basename "${f}" .conf)"
+            names+=("${name}")
+        done
+    fi
+    printf '%s' "${names[*]}"
+}
+
+# Load layered host configuration: defaults -> config/common.conf -> config/hosts/<host>.conf
+load_host_config() {
+    local host_name="$1"
+    local repo_dir="$2"
+    local common_file="${repo_dir}/config/common.conf"
+    local host_file="${repo_dir}/config/hosts/${host_name}.conf"
+
+    if [[ ! -f "${host_file}" ]]; then
+        local avail
+        avail="$(list_available_hosts "${repo_dir}")"
+        log_error "Host profile '${host_name}' not found at ${host_file}. Available hosts: ${avail:-none}"
+        return 1
+    fi
+
+    reset_config_vars
+    if [[ -f "${common_file}" ]]; then
+        _parse_config_file "${common_file}" || return 1
+    fi
+    _parse_config_file "${host_file}" || return 1
     return 0
 }
 
@@ -195,6 +331,46 @@ GPU_DRIVER="${GPU_DRIVER}"
 DESKTOP_ENV="${DESKTOP_ENV}"
 DISPLAY_MANAGER="${DISPLAY_MANAGER}"
 EXTRA_PACKAGES="${EXTRA_PACKAGES}"
+
+# Host Role, Identity & Optimizations
+IS_VM="${IS_VM}"
+ENABLE_LAPTOP="${ENABLE_LAPTOP}"
+GIT_NAME="${GIT_NAME}"
+GIT_EMAIL="${GIT_EMAIL}"
+SSH_PASSWORD_AUTH="${SSH_PASSWORD_AUTH}"
+SSH_AUTHORIZED_KEYS="${SSH_AUTHORIZED_KEYS}"
+ENABLE_OPTIMIZATIONS="${ENABLE_OPTIMIZATIONS}"
+ENABLE_FIREWALL="${ENABLE_FIREWALL}"
+FIREWALL_TCP_PORTS="${FIREWALL_TCP_PORTS}"
+FIREWALL_UDP_PORTS="${FIREWALL_UDP_PORTS}"
+ZRAM_PERCENT="${ZRAM_PERCENT}"
+EXTRA_FSTAB_ENTRIES="${EXTRA_FSTAB_ENTRIES}"
+
+# Services & Virtualization
+ENABLE_TAILSCALE="${ENABLE_TAILSCALE}"
+ENABLE_SMARTD="${ENABLE_SMARTD}"
+ENABLE_VIRT_MANAGER="${ENABLE_VIRT_MANAGER}"
+ENABLE_VIRTUALBOX="${ENABLE_VIRTUALBOX}"
+ENABLE_SUNSHINE="${ENABLE_SUNSHINE}"
+ENABLE_MOONLIGHT="${ENABLE_MOONLIGHT}"
+ENABLE_EASYEFFECTS="${ENABLE_EASYEFFECTS}"
+ENABLE_VM_GUEST="${ENABLE_VM_GUEST}"
+ENABLE_BLUETOOTH="${ENABLE_BLUETOOTH}"
+
+# Application Groups & Home Provisioning
+APP_GROUP_BASE="${APP_GROUP_BASE}"
+APP_GROUP_BROWSERS="${APP_GROUP_BROWSERS}"
+APP_GROUP_MEDIA="${APP_GROUP_MEDIA}"
+APP_GROUP_OFFICE="${APP_GROUP_OFFICE}"
+APP_GROUP_COMMS="${APP_GROUP_COMMS}"
+APP_GROUP_EDITOR="${APP_GROUP_EDITOR}"
+APP_GROUP_DEV="${APP_GROUP_DEV}"
+APP_GROUP_GAMING="${APP_GROUP_GAMING}"
+APP_GROUP_WORK="${APP_GROUP_WORK}"
+APP_GROUP_AI="${APP_GROUP_AI}"
+FLATPAK_APPS="${FLATPAK_APPS}"
+ENABLE_HOME_CONFIGS="${ENABLE_HOME_CONFIGS}"
+WORK_ALIASES="${WORK_ALIASES}"
 EOF
 )"
     mkdir -p "$(dirname "${out_file}")"
@@ -419,6 +595,40 @@ validate_config() {
         *) _add_err "Invalid DISPLAY_MANAGER '${DISPLAY_MANAGER:-}'. Expected: auto | sddm | gdm | lightdm | none." ;;
     esac
 
+    # Validate yes/no feature & app group toggles
+    local toggle_key toggle_val
+    for toggle_key in \
+        IS_VM ENABLE_LAPTOP SSH_PASSWORD_AUTH ENABLE_OPTIMIZATIONS ENABLE_FIREWALL \
+        ENABLE_TAILSCALE ENABLE_SMARTD ENABLE_VIRT_MANAGER ENABLE_VIRTUALBOX \
+        ENABLE_SUNSHINE ENABLE_MOONLIGHT ENABLE_EASYEFFECTS ENABLE_VM_GUEST \
+        ENABLE_BLUETOOTH APP_GROUP_BASE APP_GROUP_BROWSERS APP_GROUP_MEDIA \
+        APP_GROUP_OFFICE APP_GROUP_COMMS APP_GROUP_EDITOR APP_GROUP_DEV \
+        APP_GROUP_GAMING APP_GROUP_WORK APP_GROUP_AI ENABLE_HOME_CONFIGS WORK_ALIASES; do
+        toggle_val="${!toggle_key:-}"
+        case "${toggle_val}" in
+            yes|no) ;;
+            *) _add_err "Invalid ${toggle_key} '${toggle_val}'. Expected: yes | no." ;;
+        esac
+    done
+
+    if [[ "${ZRAM_PERCENT:-auto}" != "auto" ]]; then
+        if [[ ! "${ZRAM_PERCENT}" =~ ^[1-9][0-9]*$ ]] || (( ZRAM_PERCENT > 200 )); then
+            _add_err "Invalid ZRAM_PERCENT '${ZRAM_PERCENT}'. Expected: auto or integer 1..200."
+        fi
+    fi
+
+    local port_list port_key port_tok
+    for port_key in FIREWALL_TCP_PORTS FIREWALL_UDP_PORTS; do
+        port_list="${!port_key:-}"
+        if [[ -n "${port_list}" ]]; then
+            for port_tok in ${port_list}; do
+                if [[ ! "${port_tok}" =~ ^[0-9]+(-[0-9]+)?$ ]]; then
+                    _add_err "Invalid port token '${port_tok}' in ${port_key}. Expected port number or range (e.g., 80 or 27031-27036)."
+                fi
+            done
+        fi
+    done
+
     # --- Gentoo Compatibility Matrix Guardrails ---
 
     # 1. musl + systemd is unsupported upstream
@@ -451,7 +661,7 @@ validate_config() {
     fi
 
     # 6. Native gaming (Steam + 32-bit multilib) requires glibc multilib
-    if [[ "${ENABLE_GAMING}" == "yes" ]] && [[ "${LIBC}" == "musl" || "${STAGE3_VARIANT}" == "hardened-nomultilib" ]]; then
+    if is_gaming_enabled && [[ "${LIBC}" == "musl" || "${STAGE3_VARIANT}" == "hardened-nomultilib" ]]; then
         _add_err "Incompatible combination: ENABLE_GAMING=yes requires glibc with 32-bit multilib (unsupported on LIBC=${LIBC} / STAGE3_VARIANT=${STAGE3_VARIANT})."
     fi
 
