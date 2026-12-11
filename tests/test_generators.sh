@@ -180,11 +180,15 @@ assert_contains "${sysctl_gaming}" "vm.max_map_count = 1048576" "sysctl sets vm.
 cmd_gaming="$(generate_kernel_cmdline "ROOT-222" "")"
 assert_contains "${cmd_gaming}" "split_lock_detect=off" "gaming kernel cmdline includes split_lock_detect=off"
 
+load_host_config "desktop" "${REPO_DIR}"
+nft_desktop="$(generate_nftables_conf)"
+assert_contains "${nft_desktop}" "47984" "nftables opens Sunshine ports when enabled on desktop"
+
 load_host_config "work" "${REPO_DIR}"
 nft_work="$(generate_nftables_conf)"
 assert_contains "${nft_work}" "policy drop;" "nftables defaults to drop input"
 assert_contains "${nft_work}" "53317" "nftables opens LocalSend 53317 on desktop hosts"
-assert_contains "${nft_work}" "47984" "nftables opens Sunshine ports when enabled"
+assert_not_contains "${nft_work}" "47984" "work nftables omits Sunshine ports"
 assert_contains "${nft_work}" "80, 2575" "nftables opens work TCP ports 80 and 2575"
 
 fstab_work="$(generate_fstab "EFI-111" "ROOT-222" "")"
