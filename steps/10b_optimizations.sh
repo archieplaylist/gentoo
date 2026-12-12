@@ -209,7 +209,7 @@ step_10b_optimizations() {
 
         # earlyoom (kill hungriest process before full freeze)
         log_info "Installing and enabling earlyoom..."
-        run_cmd emerge --noreplace sys-process/earlyoom
+        run_cmd emerge --noreplace sys-apps/earlyoom
         enable_service "earlyoom" "default"
 
         # ananicy-cpp + CachyOS rules (bare-metal only)

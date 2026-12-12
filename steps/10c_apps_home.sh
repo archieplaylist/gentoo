@@ -26,12 +26,12 @@ resolve_app_group_packages() {
             app-arch/file-roller
             app-shells/fzf
             sys-apps/smartmontools
-            app-misc/direnv
             media-fonts/noto
             media-fonts/liberation-fonts
-            media-fonts/nerd-fonts
+            media-fonts/symbols-nerd-font
         )
         RESOLVED_GURU_PKGS+=(
+            app-shells/direnv
             sys-apps/rpi-imager
             sci-libs/dcmtk
         )
@@ -271,7 +271,12 @@ step_10c_apps_home() {
             guru_kw+="${pkg} ~amd64"$'\n'
         done
         write_target_file "/etc/portage/package.accept_keywords/guru-apps" "${guru_kw%$'\n'}" 0644
-        run_cmd emerge --noreplace --keep-going "${RESOLVED_GURU_PKGS[@]}" || log_warn "Some GURU packages failed to build; continuing."
+        if ! run_cmd emerge --noreplace --keep-going "${RESOLVED_GURU_PKGS[@]}"; then
+            log_warn "Batch GURU emerge had failures; retrying GURU packages individually..."
+            for pkg in "${RESOLVED_GURU_PKGS[@]}"; do
+                run_cmd emerge --noreplace "${pkg}" || log_warn "Skipping unavailable/failed GURU package: ${pkg}"
+            done
+        fi
     fi
 
     # 2. Install Flathub Flatpaks
