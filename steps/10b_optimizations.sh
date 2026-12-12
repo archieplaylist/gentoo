@@ -224,11 +224,13 @@ step_10b_optimizations() {
             fi
         fi
 
-        # power-profiles-daemon (bare-metal desktop only)
+        # power-profiles-daemon (bare-metal desktop only; D-Bus activated on OpenRC)
         if [[ "${DESKTOP_ENV:-none}" != "none" && "${IS_VM:-no}" != "yes" ]]; then
             log_info "Installing power-profiles-daemon..."
             run_cmd emerge --noreplace sys-power/power-profiles-daemon
-            enable_service "power-profiles-daemon" "default"
+            if [[ "${INIT_SYSTEM}" == "systemd" ]] || [[ "${DRY_RUN}" -eq 1 ]] || [[ -x /etc/init.d/power-profiles-daemon ]]; then
+                enable_service "power-profiles-daemon" "default" || true
+            fi
         fi
 
         # thermald on Intel bare-metal / gaming hosts
@@ -304,9 +306,13 @@ EOF
         log_info "Installing Tailscale..."
         run_cmd emerge --noreplace net-vpn/tailscale
         if [[ "${ENABLE_SUNSHINE:-no}" != "yes" ]]; then
-            enable_service "tailscaled" "default"
+            if [[ "${INIT_SYSTEM}" == "systemd" ]]; then
+                enable_service "tailscaled" "default"
+            else
+                enable_service "tailscale" "default"
+            fi
         else
-            log_info "Sunshine enabled: leaving tailscaled off at boot (managed on-demand via 'stream')."
+            log_info "Sunshine enabled: leaving tailscale off at boot (managed on-demand via 'stream')."
         fi
     fi
 

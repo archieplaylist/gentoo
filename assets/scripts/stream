@@ -8,11 +8,19 @@ is_systemd() {
     [[ -d /run/systemd/system ]]
 }
 
+openrc_ts_svc() {
+    if [[ -x /etc/init.d/tailscale ]]; then
+        printf 'tailscale'
+    else
+        printf 'tailscaled'
+    fi
+}
+
 daemon_on() {
     if is_systemd; then
         systemctl is-active --quiet tailscaled
     else
-        rc-service tailscaled status >/dev/null 2>&1
+        rc-service "$(openrc_ts_svc)" status >/dev/null 2>&1
     fi
 }
 
@@ -29,15 +37,17 @@ stream_on() {
 }
 
 ts_on() {
+    local svc
+    svc="$(openrc_ts_svc)"
     if daemon_on; then
-        echo "tailscaled: already running"
+        echo "${svc}: already running"
     else
         if is_systemd; then
             sudo systemctl start tailscaled
         else
-            sudo rc-service tailscaled start
+            sudo rc-service "${svc}" start
         fi
-        echo "tailscaled: started"
+        echo "${svc}: started"
     fi
     if ts_up; then
         echo "tailscale: already up"
@@ -48,6 +58,8 @@ ts_on() {
 }
 
 ts_off() {
+    local svc
+    svc="$(openrc_ts_svc)"
     if ts_up; then
         sudo tailscale down
         echo "tailscale: down"
@@ -58,11 +70,11 @@ ts_off() {
         if is_systemd; then
             sudo systemctl stop tailscaled
         else
-            sudo rc-service tailscaled stop
+            sudo rc-service "${svc}" stop
         fi
-        echo "tailscaled: stopped"
+        echo "${svc}: stopped"
     else
-        echo "tailscaled: already stopped"
+        echo "${svc}: already stopped"
     fi
 }
 
