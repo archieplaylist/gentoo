@@ -133,6 +133,12 @@ FILESYSTEM="xfs"
 cmd_xfs_luks="$(generate_kernel_cmdline "ROOT-222" "LUKS-999")"
 assert_eq "rd.luks.uuid=LUKS-999 root=/dev/mapper/cryptroot rw quiet" "${cmd_xfs_luks}" "cmdline LUKS2 + xfs"
 
+grub_luks="$(generate_grub_default "${cmd_xfs_luks}")"
+assert_contains "${grub_luks}" "GRUB_ENABLE_CRYPTODISK=y" "grub default enables cryptodisk for LUKS2 root"
+ENCRYPT_ROOT="no"
+grub_plain="$(generate_grub_default "root=UUID=ROOT-222 rw quiet")"
+assert_not_contains "${grub_plain}" "GRUB_ENABLE_CRYPTODISK" "grub default omits cryptodisk when unencrypted"
+
 # 8. make.conf includes cups + zeroconf when ENABLE_PRINTING=yes
 load_config_file "${REPO_DIR}/config/example.conf"
 ENABLE_PRINTING="yes"

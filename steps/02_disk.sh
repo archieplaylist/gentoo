@@ -76,9 +76,14 @@ step_02_disk() {
 
     # Optional LUKS2 encryption on root partition
     if [[ "${ENCRYPT_ROOT}" == "yes" ]]; then
-        log_info "Formatting ${PART_ROOT} with LUKS2..."
+        # GRUB2's LUKS2 cryptodisk module requires PBKDF2 (cannot unlock argon2id on GRUB 2.12)
+        local luks_pbkdf="argon2id"
+        if [[ "${BOOTLOADER:-grub}" == "grub" ]]; then
+            luks_pbkdf="pbkdf2"
+        fi
+        log_info "Formatting ${PART_ROOT} with LUKS2 (pbkdf=${luks_pbkdf})..."
         if [[ "${DRY_RUN}" -eq 1 ]]; then
-            log_info "[DRY-RUN] cryptsetup luksFormat --type luks2 --pbkdf argon2id --batch-mode ${PART_ROOT}"
+            log_info "[DRY-RUN] cryptsetup luksFormat --type luks2 --pbkdf ${luks_pbkdf} --batch-mode ${PART_ROOT}"
             log_info "[DRY-RUN] cryptsetup open ${PART_ROOT} cryptroot"
         else
             printf '%s' "${GENTOO_LUKS_PASS}" | cryptsetup luksFormat \
@@ -86,7 +91,7 @@ step_02_disk() {
                 --cipher aes-xts-plain64 \
                 --key-size 512 \
                 --hash sha512 \
-                --pbkdf argon2id \
+                --pbkdf "${luks_pbkdf}" \
                 --batch-mode \
                 "${PART_ROOT}" -
             printf '%s' "${GENTOO_LUKS_PASS}" | cryptsetup open "${PART_ROOT}" cryptroot -

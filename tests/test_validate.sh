@@ -184,7 +184,7 @@ assert_contains "${FLATPAK_APPS}" "rest.insomnia.Insomnia" "work host appends In
 assert_contains "${EXTRA_FSTAB_ENTRIES}" "/mnt/datafile" "work host defines /mnt/datafile extra mount"
 
 load_host_config "vm" "${REPO_DIR}"
-assert_eq "nixvms" "${HOSTNAME}" "vm host sets HOSTNAME=nixvms"
+assert_eq "gvms" "${HOSTNAME}" "vm host sets HOSTNAME=gvms"
 assert_eq "yes" "${IS_VM}" "vm host sets IS_VM=yes"
 assert_eq "no" "${ENABLE_PRINTING}" "vm host overrides ENABLE_PRINTING=no"
 
