@@ -408,7 +408,12 @@ EOF
     if [[ "${DRY_RUN}" -eq 0 ]] && id -u "${USERNAME}" >/dev/null 2>&1; then
         run_cmd chown -R "${USERNAME}:${USERNAME}" "${user_home}/.bashrc" "${user_home}/.bashrc.d" \
             "${user_home}/.config" "${user_home}/.local" 2>/dev/null || true
-        [[ -f "${user_home}/.gitconfig" ]] && run_cmd chown "${USERNAME}:${USERNAME}" "${user_home}/.gitconfig"
-        [[ -d "${user_home}/.pi" ]] && run_cmd chown -R "${USERNAME}:${USERNAME}" "${user_home}/.pi"
+        if [[ -f "${user_home}/.gitconfig" ]]; then
+            run_cmd chown "${USERNAME}:${USERNAME}" "${user_home}/.gitconfig"
+        fi
+        if [[ -d "${user_home}/.pi" ]]; then
+            run_cmd chown -R "${USERNAME}:${USERNAME}" "${user_home}/.pi"
+        fi
     fi
+    return 0
 }
