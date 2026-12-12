@@ -154,6 +154,11 @@ step_10_desktop() {
         if [[ "${DRY_RUN}" -eq 1 ]] || command -v fc-cache >/dev/null 2>&1; then
             run_cmd fc-cache -fv || true
         fi
+        # OpenRC desktop sessions (XFCE / Plasma) require dbus + elogind running
+        if [[ "${INIT_SYSTEM}" == "openrc" ]]; then
+            enable_service "dbus" "default"
+            enable_service "elogind" "boot"
+        fi
     fi
 
     # 3. Display Manager

@@ -10,10 +10,8 @@ generate_kernel_cmdline() {
 
     if [[ "${ENCRYPT_ROOT}" == "yes" ]]; then
         params+=("rd.luks.uuid=${luks_uuid}")
-        params+=("root=/dev/mapper/cryptroot")
-    else
-        params+=("root=UUID=${root_uuid}")
     fi
+    params+=("root=UUID=${root_uuid}")
 
     if [[ "${FILESYSTEM}" == "btrfs" ]]; then
         params+=("rootflags=subvol=@")
@@ -86,6 +84,8 @@ EOF
         grub_default="$(generate_grub_default "${cmdline}")"
         write_target_file "/etc/default/grub" "${grub_default}" 0644
         run_cmd grub-install --target=x86_64-efi --efi-directory=/efi --bootloader-id=Gentoo
+        # Also populate UEFI fallback (/efi/EFI/BOOT/BOOTX64.EFI) for VMs & NVRAM-resetting firmware
+        run_cmd grub-install --target=x86_64-efi --efi-directory=/efi --removable
         run_cmd grub-mkconfig -o /boot/grub/grub.cfg
     fi
 }
