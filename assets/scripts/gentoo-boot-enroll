@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+# gentoo-boot-enroll - Post-boot UEFI Secure Boot & TPM2 LUKS2 enrollment helper
+# Installed to /usr/local/sbin/gentoo-boot-enroll by Gentoo Linux Installer.
+
+set -Eeuo pipefail
+
+CONF_FILE="/etc/gentoo-boot-enroll.conf"
+FORCE=0
+
+# Defaults (overridden by /etc/gentoo-boot-enroll.conf if present)
+INIT_SYSTEM="openrc"
+ENABLE_SECURE_BOOT="yes"
+SECURE_BOOT_INCLUDE_MS_KEYS="yes"
+ENCRYPT_ROOT="yes"
+ENABLE_TPM2_UNLOCK="yes"
+TPM2_PCRS="7"
+LUKS_PART_UUID=""
+
+if [[ -f "${CONF_FILE}" ]]; then
+    # shellcheck disable=SC1090
+    source "${CONF_FILE}"
+fi
+
+info()  { printf '[INFO]  %s\n' "$*"; }
+ok()    { printf '[OK]    %s\n' "$*"; }
+warn()  { printf '[WARN]  %s\n' "$*" >&2; }
+die()   { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+Usage: sudo gentoo-boot-enroll <command> [options]
+
+Commands:
+  status        Show Secure Boot status, signed EFI binaries, TPM2 & LUKS2 slots
+  enroll-keys   Create/sign EFI binaries and enroll Secure Boot keys (requires Setup Mode)
+  enroll-tpm    Bind LUKS2 root volume to TPM2 PCRs (keeps passphrase as fallback)
+  all           Run enroll-keys (if needed) and enroll-tpm (when Secure Boot is active)
+
+Options:
+  --force       Allow TPM2 enrollment even if Secure Boot is not currently enabled
+  -h, --help    Show this help message
+EOF
+}
+
+require_root() {
+    [[ "$(id -u)" -eq 0 ]] || die "This command must be run as root (use sudo or doas)."
+}
+
+is_secure_boot_enabled() {
+    if command -v sbctl >/dev/null 2>&1; then
+        sbctl status 2>/dev/null | grep -qiE 'Secure Boot:[[:space:]]*.*Enabled'
+        return $?
+    fi
+    return 1
+}
+
+is_setup_mode_enabled() {
+    if command -v sbctl >/dev/null 2>&1; then
+        sbctl status 2>/dev/null | grep -qiE 'Setup Mode:[[:space:]]*.*Enabled'
+        return $?
+    fi
+    return 1
+}
+
+resolve_luks_device() {
+    if [[ -n "${LUKS_PART_UUID}" ]]; then
+        local by_uuid="/dev/disk/by-uuid/${LUKS_PART_UUID}"
+        if [[ -b "${by_uuid}" ]]; then
+            readlink -f "${by_uuid}"
+            return 0
+        fi
+    fi
+    # Fallback: detect backing block device of /dev/mapper/cryptroot
+    if command -v cryptsetup >/dev/null 2>&1 && [[ -e /dev/mapper/cryptroot ]]; then
+        local backing
+        backing="$(cryptsetup status cryptroot 2>/dev/null | awk '/device:/ { print $2; exit }')"
+        if [[ -n "${backing}" && -b "${backing}" ]]; then
+            printf '%s\n' "${backing}"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+sign_efi_binaries() {
+    command -v sbctl >/dev/null 2>&1 || die "sbctl not found. Emerge app-crypt/sbctl first."
+    if [[ ! -f /var/lib/sbctl/keys/db/db.key ]]; then
+        info "Creating Secure Boot keys with sbctl..."
+        sbctl create-keys
+    fi
+
+    local bin
+    for bin in /efi/EFI/systemd/systemd-bootx64.efi /efi/EFI/BOOT/BOOTX64.EFI /efi/EFI/Linux/*.efi; do
+        [[ -f "${bin}" ]] || continue
+        info "Signing ${bin}..."
+        sbctl sign -s "${bin}"
+    done
+}
+
+cmd_status() {
+    printf '=== Configuration (%s) ===\n' "${CONF_FILE}"
+    printf '  INIT_SYSTEM=%s | SECURE_BOOT=%s (ms_keys=%s) | ENCRYPT_ROOT=%s | TPM2=%s (pcrs=%s)\n\n' \
+        "${INIT_SYSTEM}" "${ENABLE_SECURE_BOOT}" "${SECURE_BOOT_INCLUDE_MS_KEYS}" \
+        "${ENCRYPT_ROOT}" "${ENABLE_TPM2_UNLOCK}" "${TPM2_PCRS}"
+
+    printf '=== UEFI Secure Boot (sbctl) ===\n'
+    if command -v sbctl >/dev/null 2>&1; then
+        sbctl status || true
+        printf '\n'
+        sbctl verify || true
+    else
+        warn "sbctl is not installed."
+    fi
+
+    printf '\n=== TPM2 Device ===\n'
+    if [[ -c /dev/tpmrm0 ]]; then
+        ok "TPM2 resource manager detected: /dev/tpmrm0"
+    elif [[ -c /dev/tpm0 ]]; then
+        ok "TPM2 device detected: /dev/tpm0"
+    else
+        warn "No TPM2 device found (/dev/tpmrm0 or /dev/tpm0)."
+    fi
+
+    if [[ "${ENCRYPT_ROOT}" == "yes" ]]; then
+        printf '\n=== LUKS2 Root Volume ===\n'
+        local dev=""
+        if dev="$(resolve_luks_device)"; then
+            info "Backing LUKS2 device: ${dev}"
+            if [[ "${INIT_SYSTEM}" == "openrc" ]] && command -v clevis >/dev/null 2>&1; then
+                clevis luks list -d "${dev}" || true
+            elif command -v cryptsetup >/dev/null 2>&1; then
+                cryptsetup luksDump "${dev}" | grep -E '^(Tokens:|  [0-9]+:|Keyslots:|  [0-9]+: luks2)' || true
+            fi
+        else
+            warn "Could not resolve LUKS2 backing device."
+        fi
+    fi
+}
+
+cmd_enroll_keys() {
+    require_root
+    [[ "${ENABLE_SECURE_BOOT}" == "yes" ]] || { info "ENABLE_SECURE_BOOT is not enabled; skipping."; return 0; }
+
+    sign_efi_binaries
+
+    if is_secure_boot_enabled && ! is_setup_mode_enabled; then
+        ok "Secure Boot is already enabled and keys are enrolled."
+        return 0
+    fi
+
+    if ! is_setup_mode_enabled; then
+        die "UEFI firmware is not in Setup Mode. Reboot into BIOS/UEFI, clear Secure Boot keys (enter Setup Mode), boot Gentoo, and re-run 'sudo gentoo-boot-enroll enroll-keys'."
+    fi
+
+    local args=()
+    if [[ "${SECURE_BOOT_INCLUDE_MS_KEYS}" == "yes" ]]; then
+        args+=(--microsoft)
+    fi
+    info "Enrolling Secure Boot keys (sbctl enroll-keys ${args[*]:-})..."
+    sbctl enroll-keys "${args[@]}"
+    ok "Secure Boot keys enrolled! Reboot and ensure Secure Boot is enabled in UEFI."
+}
+
+cmd_enroll_tpm() {
+    require_root
+    [[ "${ENCRYPT_ROOT}" == "yes" ]] || { info "ENCRYPT_ROOT=no; nothing to enroll for TPM2."; return 0; }
+    [[ "${ENABLE_TPM2_UNLOCK}" == "yes" ]] || { info "ENABLE_TPM2_UNLOCK=no; skipping."; return 0; }
+
+    [[ -c /dev/tpmrm0 || -c /dev/tpm0 ]] || die "No TPM2 hardware detected (/dev/tpmrm0). Enable TPM 2.0 in UEFI/BIOS first."
+
+    if [[ "${ENABLE_SECURE_BOOT}" == "yes" ]] && ! is_secure_boot_enabled && [[ "${FORCE}" -eq 0 ]]; then
+        die "Secure Boot is not currently active. Enable Secure Boot and reboot first so PCR 7 matches your signed boot chain (or pass --force to override)."
+    fi
+
+    local dev
+    dev="$(resolve_luks_device)" || die "Could not locate LUKS2 root device (UUID=${LUKS_PART_UUID:-unset})."
+
+    if [[ "${INIT_SYSTEM}" == "systemd" ]]; then
+        command -v systemd-cryptenroll >/dev/null 2>&1 || die "systemd-cryptenroll not found."
+        local pcrs_sd="${TPM2_PCRS//,/+}"
+        info "Enrolling TPM2 slot on ${dev} via systemd-cryptenroll (PCRs=${pcrs_sd})..."
+        info "You will be prompted for your existing LUKS2 recovery passphrase."
+        systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs="${pcrs_sd}" "${dev}"
+        ok "TPM2 enrolled on ${dev} (PCRs=${pcrs_sd}). Passphrase remains active as fallback recovery."
+    else
+        command -v clevis >/dev/null 2>&1 || die "clevis not found. Emerge app-crypt/clevis first."
+        local pcrs_clevis="${TPM2_PCRS//\+/,}"
+
+        # Unbind any existing clevis tpm2 slots to keep re-enrollment idempotent
+        local existing_slots slot
+        existing_slots="$(clevis luks list -d "${dev}" 2>/dev/null | awk '/tpm2/ { sub(/:.*/, "", $1); print $1 }' || true)"
+        if [[ -n "${existing_slots}" ]]; then
+            for slot in ${existing_slots}; do
+                info "Removing previous Clevis TPM2 binding in slot ${slot}..."
+                clevis luks unbind -d "${dev}" -s "${slot}" -f || true
+            done
+        fi
+
+        local cfg
+        cfg="$(printf '{"pcr_bank":"sha256","pcr_ids":"%s"}' "${pcrs_clevis}")"
+        info "Binding TPM2 on ${dev} via Clevis (PCRs=${pcrs_clevis})..."
+        info "You will be prompted for your existing LUKS2 recovery passphrase."
+        clevis luks bind -d "${dev}" tpm2 "${cfg}"
+        ok "TPM2 bound on ${dev} via Clevis (PCRs=${pcrs_clevis}). Passphrase remains active as fallback recovery."
+    fi
+}
+
+cmd_all() {
+    require_root
+    if [[ "${ENABLE_SECURE_BOOT}" == "yes" ]]; then
+        if ! is_secure_boot_enabled; then
+            if is_setup_mode_enabled; then
+                cmd_enroll_keys
+                if [[ "${ENCRYPT_ROOT}" == "yes" && "${ENABLE_TPM2_UNLOCK}" == "yes" ]]; then
+                    warn "Keys are now enrolled, but Secure Boot is not active until you reboot."
+                    info "Reboot with Secure Boot enabled, then run: sudo gentoo-boot-enroll enroll-tpm"
+                fi
+                return 0
+            else
+                die "Secure Boot is disabled and firmware is not in Setup Mode. Enter UEFI Setup Mode first, then re-run."
+            fi
+        else
+            sign_efi_binaries
+            ok "Secure Boot is active and EFI binaries are signed."
+        fi
+    fi
+
+    if [[ "${ENCRYPT_ROOT}" == "yes" && "${ENABLE_TPM2_UNLOCK}" == "yes" ]]; then
+        cmd_enroll_tpm
+    fi
+}
+
+main() {
+    local subcmd="${1:-}"
+    shift || true
+
+    while (( $# > 0 )); do
+        case "$1" in
+            --force) FORCE=1; shift ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "Unknown option: $1 (use --help)" ;;
+        esac
+    done
+
+    case "${subcmd}" in
+        status)      cmd_status ;;
+        enroll-keys) cmd_enroll_keys ;;
+        enroll-tpm)  cmd_enroll_tpm ;;
+        all)         cmd_all ;;
+        -h|--help|"") usage ;;
+        *) die "Unknown command: ${subcmd} (use --help)" ;;
+    esac
+}
+
+main "$@"

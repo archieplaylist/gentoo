@@ -24,6 +24,11 @@ readonly -a CONFIG_KEYS=(
     ACCEPT_LICENSE
     KERNEL_TYPE
     BOOTLOADER
+    ENABLE_UKI
+    ENABLE_SECURE_BOOT
+    SECURE_BOOT_INCLUDE_MS_KEYS
+    ENABLE_TPM2_UNLOCK
+    TPM2_PCRS
     HOSTNAME
     TIMEZONE
     LOCALE
@@ -100,6 +105,11 @@ init_default_config() {
     : "${ACCEPT_LICENSE:="@FREE @BINARY-REDISTRIBUTABLE"}"
     : "${KERNEL_TYPE:="gentoo-kernel-bin"}"
     : "${BOOTLOADER:="grub"}"
+    : "${ENABLE_UKI:="no"}"
+    : "${ENABLE_SECURE_BOOT:="no"}"
+    : "${SECURE_BOOT_INCLUDE_MS_KEYS:="yes"}"
+    : "${ENABLE_TPM2_UNLOCK:="no"}"
+    : "${TPM2_PCRS:="7"}"
     : "${HOSTNAME:="gentoo"}"
     : "${TIMEZONE:="UTC"}"
     : "${LOCALE:="en_US.UTF-8"}"
@@ -311,6 +321,11 @@ ACCEPT_LICENSE="${ACCEPT_LICENSE}"
 # Kernel & Bootloader
 KERNEL_TYPE="${KERNEL_TYPE}"
 BOOTLOADER="${BOOTLOADER}"
+ENABLE_UKI="${ENABLE_UKI}"
+ENABLE_SECURE_BOOT="${ENABLE_SECURE_BOOT}"
+SECURE_BOOT_INCLUDE_MS_KEYS="${SECURE_BOOT_INCLUDE_MS_KEYS}"
+ENABLE_TPM2_UNLOCK="${ENABLE_TPM2_UNLOCK}"
+TPM2_PCRS="${TPM2_PCRS}"
 
 # System & Identity
 HOSTNAME="${HOSTNAME}"
@@ -451,6 +466,18 @@ binhost_is_supported() {
     local libc="$1"
     local variant="$2"
     [[ "${libc}" == "glibc" ]] && [[ "${variant}" == "minimal" || "${variant}" == "desktop" ]]
+}
+
+# Normalize TPM2_PCRS for systemd-cryptenroll (e.g. "0,7" -> "0+7")
+normalize_tpm2_pcrs_systemd() {
+    local pcrs="${1:-7}"
+    printf '%s' "${pcrs//,/+}"
+}
+
+# Normalize TPM2_PCRS for clevis JSON (e.g. "0+7" -> "0,7")
+normalize_tpm2_pcrs_clevis() {
+    local pcrs="${1:-7}"
+    printf '%s' "${pcrs//\+/,}"
 }
 
 # Validate all fields and cross-field Gentoo compatibility rules
@@ -606,6 +633,7 @@ validate_config() {
     # Validate yes/no feature & app group toggles
     local toggle_key toggle_val
     for toggle_key in \
+        ENABLE_UKI ENABLE_SECURE_BOOT SECURE_BOOT_INCLUDE_MS_KEYS ENABLE_TPM2_UNLOCK \
         IS_VM ENABLE_LAPTOP SSH_PASSWORD_AUTH ENABLE_OPTIMIZATIONS ENABLE_FIREWALL \
         ENABLE_TAILSCALE ENABLE_SMARTD ENABLE_VIRT_MANAGER ENABLE_VIRTUALBOX \
         ENABLE_SUNSHINE ENABLE_MOONLIGHT ENABLE_EASYEFFECTS ENABLE_VM_GUEST \
@@ -618,6 +646,19 @@ validate_config() {
             *) _add_err "Invalid ${toggle_key} '${toggle_val}'. Expected: yes | no." ;;
         esac
     done
+
+    if [[ ! "${TPM2_PCRS:-}" =~ ^[0-9]+([,+][0-9]+)*$ ]]; then
+        _add_err "Invalid TPM2_PCRS '${TPM2_PCRS:-}'. Expected comma- or +-separated PCR indices 0..23 (e.g., 7 or 0+7)."
+    else
+        local pcr_tok
+        local -a pcr_arr=()
+        IFS=',+' read -r -a pcr_arr <<< "${TPM2_PCRS}"
+        for pcr_tok in "${pcr_arr[@]}"; do
+            if (( 10#${pcr_tok} > 23 )); then
+                _add_err "Invalid PCR index '${pcr_tok}' in TPM2_PCRS (must be 0..23)."
+            fi
+        done
+    fi
 
     if [[ "${ZRAM_PERCENT:-auto}" != "auto" ]]; then
         if [[ ! "${ZRAM_PERCENT}" =~ ^[1-9][0-9]*$ ]] || (( ZRAM_PERCENT > 200 )); then
@@ -654,9 +695,22 @@ validate_config() {
         _add_err "Incompatible combination: DESKTOP_ENV=gnome requires INIT_SYSTEM=systemd on Gentoo."
     fi
 
-    # 4. systemd-boot requires systemd init
-    if [[ "${BOOTLOADER}" == "systemd-boot" ]] && [[ "${INIT_SYSTEM}" != "systemd" ]]; then
-        _add_err "Incompatible combination: BOOTLOADER=systemd-boot requires INIT_SYSTEM=systemd. Use BOOTLOADER=grub with OpenRC."
+    # 4. systemd-boot requires glibc (works on both systemd and OpenRC via systemd-utils[boot])
+    if [[ "${BOOTLOADER}" == "systemd-boot" ]] && [[ "${LIBC}" == "musl" ]]; then
+        _add_err "Incompatible combination: BOOTLOADER=systemd-boot requires LIBC=glibc (unsupported on musl). Use BOOTLOADER=grub with musl."
+    fi
+
+    # 7. UKI requires systemd-boot and glibc
+    if [[ "${ENABLE_UKI}" == "yes" ]] && [[ "${BOOTLOADER}" != "systemd-boot" ]]; then
+        _add_err "Incompatible combination: ENABLE_UKI=yes requires BOOTLOADER=systemd-boot (got BOOTLOADER=${BOOTLOADER})."
+    fi
+    if [[ "${ENABLE_UKI}" == "yes" ]] && [[ "${LIBC}" == "musl" ]]; then
+        _add_err "Incompatible combination: ENABLE_UKI=yes requires LIBC=glibc."
+    fi
+
+    # 8. Secure Boot requires UKI
+    if [[ "${ENABLE_SECURE_BOOT}" == "yes" ]] && [[ "${ENABLE_UKI}" != "yes" ]]; then
+        _add_err "Incompatible combination: ENABLE_SECURE_BOOT=yes requires ENABLE_UKI=yes."
     fi
 
     # 5. Proprietary NVIDIA driver requires glibc
@@ -688,6 +742,16 @@ validate_config() {
     # Desktop + musl caveat
     if [[ "${LIBC}" == "musl" ]] && [[ "${DESKTOP_ENV}" != "none" ]]; then
         _add_warn "Desktop environment (${DESKTOP_ENV}) on musl may require longer compilation times and additional package overrides."
+    fi
+
+    # TPM2 without root encryption
+    if [[ "${ENABLE_TPM2_UNLOCK}" == "yes" ]] && [[ "${ENCRYPT_ROOT}" != "yes" ]]; then
+        _add_warn "ENABLE_TPM2_UNLOCK=yes has no effect when ENCRYPT_ROOT=no; TPM2 enrollment will be skipped."
+    fi
+
+    # TPM2 without Secure Boot
+    if [[ "${ENABLE_TPM2_UNLOCK}" == "yes" ]] && [[ "${ENCRYPT_ROOT}" == "yes" ]] && [[ "${ENABLE_SECURE_BOOT}" != "yes" ]]; then
+        _add_warn "ENABLE_TPM2_UNLOCK=yes without ENABLE_SECURE_BOOT=yes provides weaker PCR 7 tamper protection."
     fi
 
     (( ${#VALIDATION_ERRORS[@]} == 0 ))

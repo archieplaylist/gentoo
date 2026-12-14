@@ -70,6 +70,14 @@ for h in desktop laptop work vm; do
     )"
     host_rc=$?
     assert_eq "0" "${host_rc}" "--host ${h} --dry-run exits 0"
+    assert_contains "${host_dry_out}" "sbctl create-keys" "--host ${h} prepares Secure Boot keys"
+    assert_contains "${host_dry_out}" "bootctl install --esp-path=/efi" "--host ${h} installs systemd-boot"
+    assert_contains "${host_dry_out}" "gentoo-boot-enroll" "--host ${h} installs gentoo-boot-enroll helper"
+    if [[ "${h}" == "desktop" ]]; then
+        assert_not_contains "${host_dry_out}" "app-crypt/clevis" "--host desktop skips clevis (unencrypted root)"
+    else
+        assert_contains "${host_dry_out}" "app-crypt/clevis" "--host ${h} installs clevis for OpenRC TPM2"
+    fi
     assert_contains "${host_dry_out}" "Apply system optimizations & services" "--host ${h} reaches step 10b_optimizations"
     assert_contains "${host_dry_out}" "Install app groups, flatpaks & home config" "--host ${h} reaches step 10c_apps_home"
 done

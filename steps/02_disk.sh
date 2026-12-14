@@ -76,7 +76,8 @@ step_02_disk() {
 
     # Optional LUKS2 encryption on root partition
     if [[ "${ENCRYPT_ROOT}" == "yes" ]]; then
-        # GRUB2's LUKS2 cryptodisk module requires PBKDF2 (cannot unlock argon2id on GRUB 2.12)
+        # systemd-boot + UKI keeps /efi unencrypted and unlocks root in dracut, allowing argon2id.
+        # GRUB2's LUKS2 cryptodisk module requires PBKDF2 (cannot unlock argon2id on GRUB 2.12).
         local luks_pbkdf="argon2id"
         if [[ "${BOOTLOADER:-grub}" == "grub" ]]; then
             luks_pbkdf="pbkdf2"

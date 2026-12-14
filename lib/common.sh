@@ -199,6 +199,18 @@ require_cmd() {
     fi
 }
 
+# Ensure Gentoo GURU overlay is enabled and synced once when needed
+ensure_guru_overlay() {
+    if [[ "${_GURU_SYNCED:-0}" -eq 1 ]]; then
+        return 0
+    fi
+    log_info "Enabling Gentoo GURU overlay..."
+    run_cmd emerge --noreplace app-eselect/eselect-repository dev-vcs/git
+    run_cmd eselect repository enable guru || true
+    run_cmd emaint sync -r guru || true
+    _GURU_SYNCED=1
+}
+
 # Error trap handler
 on_error() {
     local exit_code="$1"

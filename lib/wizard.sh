@@ -112,12 +112,49 @@ No disks will be modified until you review the full summary and confirm."
             "gentoo-kernel"     "Compile distribution kernel from source")"
     fi
 
-    if [[ "${INIT_SYSTEM}" == "systemd" ]]; then
+    if [[ "${LIBC}" == "glibc" ]]; then
         BOOTLOADER="$(tui_menu "UEFI Bootloader" "Choose UEFI bootloader:" \
-            "grub"         "GRUB2 (supports Btrfs snapshots, LUKS2, dual-boot)" \
-            "systemd-boot" "systemd-boot (minimal, fast, native UEFI boot manager)")"
+            "systemd-boot" "systemd-boot (recommended for UKI + Secure Boot; works on systemd & OpenRC)" \
+            "grub"         "GRUB2 (classic fallback; supports Btrfs snapshots, dual-boot)")"
     else
         BOOTLOADER="grub"
+    fi
+
+    if [[ "${BOOTLOADER}" == "systemd-boot" ]]; then
+        if tui_yesno "Unified Kernel Images (UKI)" "Bundle kernel, initramfs, and cmdline into Unified Kernel Images on /efi?" "yes"; then
+            ENABLE_UKI="yes"
+        else
+            ENABLE_UKI="no"
+        fi
+
+        if [[ "${ENABLE_UKI}" == "yes" ]]; then
+            if tui_yesno "UEFI Secure Boot (sbctl)" "Sign systemd-boot and UKIs for UEFI Secure Boot via sbctl?" "yes"; then
+                ENABLE_SECURE_BOOT="yes"
+                if tui_yesno "Microsoft UEFI Keys" "Include Microsoft 3rd-party UEFI keys (--microsoft) for GPU/NVMe/NIC Option ROM compatibility?" "yes"; then
+                    SECURE_BOOT_INCLUDE_MS_KEYS="yes"
+                else
+                    SECURE_BOOT_INCLUDE_MS_KEYS="no"
+                fi
+            else
+                ENABLE_SECURE_BOOT="no"
+            fi
+        else
+            ENABLE_SECURE_BOOT="no"
+        fi
+    else
+        ENABLE_UKI="no"
+        ENABLE_SECURE_BOOT="no"
+    fi
+
+    if [[ "${ENCRYPT_ROOT}" == "yes" ]]; then
+        if tui_yesno "TPM2 Hardware Unlocking" "Prepare native TPM2 auto-unlocking for LUKS2 root (with passphrase fallback)?" "yes"; then
+            ENABLE_TPM2_UNLOCK="yes"
+            TPM2_PCRS="$(tui_input "TPM2 PCRs" "TPM2 PCR indices to bind (7 = Secure Boot state; 0+7 = firmware + Secure Boot):" "${TPM2_PCRS}")"
+        else
+            ENABLE_TPM2_UNLOCK="no"
+        fi
+    else
+        ENABLE_TPM2_UNLOCK="no"
     fi
 
     # 5. System Identity

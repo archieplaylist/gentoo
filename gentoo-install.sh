@@ -152,7 +152,7 @@ ${C_BOLD}================ Installation Plan Summary ================${C_RESET}
   Layout          : UEFI GPT | EFI=${EFI_SIZE_MIB}MiB | Swap=${SWAP_TYPE} | Root=${FILESYSTEM} | LUKS2=${ENCRYPT_ROOT}
   Stage3 Profile  : amd64-${slug} (init=${INIT_SYSTEM}, libc=${LIBC}, variant=${STAGE3_VARIANT})
   Binhost         : ${USE_BINHOST} (mirror: ${MIRROR_URL})
-  Kernel / Boot   : ${KERNEL_TYPE} / ${BOOTLOADER}
+  Kernel / Boot   : ${KERNEL_TYPE} / ${BOOTLOADER} (uki=${ENABLE_UKI}, sb=${ENABLE_SECURE_BOOT}, tpm2=${ENABLE_TPM2_UNLOCK}[pcr=${TPM2_PCRS}])
   Identity        : host=${HOSTNAME} | tz=${TIMEZONE} | locale=${LOCALE} | user=${USERNAME} (${PRIV_ESC})
   Network / Audio : ${NETWORK_MANAGER} (ssh=${ENABLE_SSH}, fw=${ENABLE_FIREWALL}) | audio=${AUDIO_STACK}
   Services        : printing=${ENABLE_PRINTING} | docker=${ENABLE_DOCKER_ROOTLESS} | tailscale=${ENABLE_TAILSCALE} | virt=${ENABLE_VIRT_MANAGER} | vbox=${ENABLE_VIRTUALBOX} | sunshine=${ENABLE_SUNSHINE}

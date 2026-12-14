@@ -15,6 +15,8 @@ source "${REPO_DIR}/steps/02_disk.sh"
 source "${REPO_DIR}/steps/03_stage3.sh"
 # shellcheck source=steps/04_portage_prep.sh
 source "${REPO_DIR}/steps/04_portage_prep.sh"
+# shellcheck source=steps/07_kernel.sh
+source "${REPO_DIR}/steps/07_kernel.sh"
 # shellcheck source=steps/08_bootloader.sh
 source "${REPO_DIR}/steps/08_bootloader.sh"
 # shellcheck source=steps/09_network_audio.sh
@@ -227,3 +229,38 @@ assert_contains "${RESOLVED_FLATPAK_APPS[*]}" "org.onlyoffice.desktopeditors" "w
 bashrc_work="$(generate_user_bashrc_snippet)"
 assert_contains "${bashrc_work}" "websvr-restart" "work bashrc snippet includes websvr-restart alias"
 assert_contains "${bashrc_work}" "PI_TELEMETRY" "AI-enabled host exports PI_TELEMETRY=0"
+
+# 14. Secure Boot, UKI & TPM2 generators
+assert_eq "0+7" "$(normalize_tpm2_pcrs_systemd "0,7")" "normalize_tpm2_pcrs_systemd converts comma to plus"
+assert_eq "0,7" "$(normalize_tpm2_pcrs_clevis "0+7")" "normalize_tpm2_pcrs_clevis converts plus to comma"
+
+load_host_config "work" "${REPO_DIR}"
+mc_sb="$(generate_make_conf)"
+assert_contains "${mc_sb}" 'SECUREBOOT_SIGN_KEY="/var/lib/sbctl/keys/db/db.key"' "make.conf emits SECUREBOOT_SIGN_KEY"
+assert_contains "${mc_sb}" 'SECUREBOOT_SIGN_CERT="/var/lib/sbctl/keys/db/db.pem"' "make.conf emits SECUREBOOT_SIGN_CERT"
+assert_not_contains "${mc_sb}" 'GRUB_PLATFORMS' "make.conf omits GRUB_PLATFORMS for systemd-boot"
+
+ik_openrc="$(generate_installkernel_use)"
+assert_contains "${ik_openrc}" "sys-kernel/installkernel dracut systemd-boot uki" "installkernel USE enables uki + systemd-boot"
+assert_contains "${ik_openrc}" "sys-apps/systemd-utils boot ukify" "OpenRC enables systemd-utils boot + ukify"
+
+dracut_openrc="$(generate_dracut_conf)"
+assert_contains "${dracut_openrc}" "clevis" "OpenRC TPM2 dracut config includes clevis module"
+assert_contains "${dracut_openrc}" 'uefi="yes"' "UKI dracut config enables uefi=yes"
+assert_contains "${dracut_openrc}" 'uefi_secureboot_key="/var/lib/sbctl/keys/db/db.key"' "Secure Boot dracut config sets sbctl key"
+
+INIT_SYSTEM="systemd"
+ik_systemd="$(generate_installkernel_use)"
+assert_contains "${ik_systemd}" "sys-apps/systemd boot cryptsetup tpm" "systemd enables boot + cryptsetup + tpm USE flags"
+dracut_systemd="$(generate_dracut_conf)"
+assert_contains "${dracut_systemd}" "tpm2-tss" "systemd TPM2 dracut config includes tpm2-tss module"
+
+crypttab_out="$(generate_crypttab "LUKS-999")"
+assert_contains "${crypttab_out}" "cryptroot UUID=LUKS-999 none tpm2-device=auto" "crypttab binds LUKS UUID with tpm2-device=auto"
+
+sb_hook_out="$(generate_sbctl_postinst_hook)"
+assert_contains "${sb_hook_out}" "sbctl sign -s" "sbctl postinst hook signs UKIs"
+
+enroll_conf_out="$(generate_boot_enroll_conf "LUKS-999")"
+assert_contains "${enroll_conf_out}" 'TPM2_PCRS="7"' "boot-enroll conf includes TPM2_PCRS"
+assert_contains "${enroll_conf_out}" 'LUKS_PART_UUID="LUKS-999"' "boot-enroll conf includes LUKS_PART_UUID"

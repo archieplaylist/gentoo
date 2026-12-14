@@ -19,9 +19,11 @@ A zero-dependency, modular **Bash** installer for Gentoo Linux that works out of
   - Automatic Stage3 discovery + SHA256/GPG verification
   - Optional official Gentoo binary host (`getbinpkg`) on compatible glibc profiles
   - Built-in compatibility validator preventing invalid combinations (e.g., `musl + systemd`, `gnome + openrc`, `nvidia + musl`)
-- **Kernel & Bootloader**:
+- **Kernel, Bootloader, Secure Boot & TPM2**:
   - `gentoo-kernel-bin` or `gentoo-kernel` (compiled from source) with `sys-kernel/installkernel` + `dracut` initramfs.
-  - Selectable **GRUB2** or **systemd-boot**.
+  - **Unified Kernel Images (UKI)** on unencrypted `/efi` via **systemd-boot** (works on both `systemd` and `OpenRC` via `sys-apps/systemd-utils[boot,ukify]`), with **GRUB2** preserved as a fallback (and for `musl`).
+  - **UEFI Secure Boot** via `app-crypt/sbctl` (`ENABLE_SECURE_BOOT="yes"`): auto-generates keys, signs `systemd-boot` + UKIs, installs `/etc/kernel/postinst.d/99-sbctl-sign` for automatic signing on kernel updates, and optionally includes `--microsoft` Option ROM keys.
+  - **Native TPM2 LUKS2 Hardware Unlocking** (`ENABLE_TPM2_UNLOCK="yes"`, default PCR `7`, keeping passphrase fallback): uses `systemd-cryptenroll` on `systemd` and `app-crypt/clevis` (GURU) + `tpm2-tools` on `OpenRC`, managed post-boot with `/usr/local/sbin/gentoo-boot-enroll`.
 - **Desktop & Post-Base Stack**:
   - Selectable DE: `KDE Plasma` (`plasma`), `GNOME` (`gnome`), `Xfce` (`xfce`), or `none` (minimal TTY), with automatic CJK & emoji fonts (`media-fonts/noto-cjk`, `media-fonts/noto-emoji`) on desktop installs.
   - Automatic or custom Display Manager (`SDDM`, `GDM`, `LightDM`, `none`).
@@ -85,7 +87,26 @@ shellcheck -x gentoo-install.sh lib/*.sh steps/*.sh tests/*.sh scripts/*.sh
 ### Manual QEMU/KVM UEFI VM Test
 
 ```bash
+# Standard UEFI VM
 ./scripts/test-vm.sh /path/to/install-amd64-minimal-*.iso
+
+# UEFI VM with OVMF Secure Boot + virtual TPM2 (swtpm)
+./scripts/test-vm.sh --secure-boot --tpm2 /path/to/install-amd64-minimal-*.iso
+```
+
+### Post-Boot Secure Boot & TPM2 Enrollment
+
+On systems installed with `ENABLE_SECURE_BOOT="yes"` and/or `ENABLE_TPM2_UNLOCK="yes"`, the installer installs `/usr/local/sbin/gentoo-boot-enroll`:
+
+```bash
+# Inspect Secure Boot state, signed UKIs, TPM2 device & LUKS2 slots
+sudo gentoo-boot-enroll status
+
+# Enroll Secure Boot keys (when UEFI is in Setup Mode)
+sudo gentoo-boot-enroll enroll-keys
+
+# Bind LUKS2 root to TPM2 PCR 7 after rebooting with Secure Boot enabled
+sudo gentoo-boot-enroll enroll-tpm
 ```
 
 ## Package Manager TUI (`gpkg`)

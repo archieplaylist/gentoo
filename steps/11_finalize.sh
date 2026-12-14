@@ -38,7 +38,7 @@ ${C_GREEN}${C_BOLD}=============================================================
 ======================================================================${C_RESET}
   Target Disk     : ${TARGET_DISK} (${FILESYSTEM}, LUKS2=${ENCRYPT_ROOT})
   Profile         : amd64 / ${LIBC} / ${INIT_SYSTEM} / ${STAGE3_VARIANT}
-  Kernel / Boot   : ${KERNEL_TYPE} / ${BOOTLOADER} (UEFI)
+  Kernel / Boot   : ${KERNEL_TYPE} / ${BOOTLOADER} (UEFI, uki=${ENABLE_UKI:-no}, sb=${ENABLE_SECURE_BOOT:-no}, tpm2=${ENABLE_TPM2_UNLOCK:-no})
   Desktop / DM    : ${DESKTOP_ENV} / $(resolve_display_manager "${DESKTOP_ENV}" "${DISPLAY_MANAGER}")
   Hostname / User : ${HOSTNAME} / ${USERNAME} (${PRIV_ESC})
   Install Log     : ${LOG_FILE}
@@ -46,4 +46,19 @@ ${C_GREEN}${C_BOLD}=============================================================
   You can now remove the installation media and reboot:
     reboot
 EOF
+
+    if [[ "${ENABLE_SECURE_BOOT:-no}" == "yes" ]] || { [[ "${ENCRYPT_ROOT}" == "yes" ]] && [[ "${ENABLE_TPM2_UNLOCK:-no}" == "yes" ]]; }; then
+        cat <<'EOF'
+
+  Next steps for UEFI Secure Boot & TPM2 auto-unlock:
+    1. If Secure Boot keys were not auto-enrolled during install, enter UEFI
+       Setup Mode (clear Secure Boot keys), boot into Gentoo, and run:
+         sudo gentoo-boot-enroll enroll-keys
+    2. Reboot with Secure Boot enabled in UEFI (unlocking with your LUKS2
+       passphrase this first time), then bind TPM2 to PCR 7:
+         sudo gentoo-boot-enroll enroll-tpm
+    3. Verify status anytime with:
+         sudo gentoo-boot-enroll status
+EOF
+    fi
 }

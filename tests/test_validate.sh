@@ -48,13 +48,22 @@ BOOTLOADER="grub"
 assert_fail "reject gnome + openrc" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "DESKTOP_ENV=gnome requires INIT_SYSTEM=systemd" "gnome+openrc error message"
 
-# 5. systemd-boot + OpenRC must be rejected
+# 5. systemd-boot + OpenRC/glibc is accepted; systemd-boot + musl is rejected
 load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="glibc"
 INIT_SYSTEM="openrc"
 DESKTOP_ENV="xfce"
 BOOTLOADER="systemd-boot"
-assert_fail "reject systemd-boot + openrc" validate_config
-assert_contains "${VALIDATION_ERRORS[*]}" "BOOTLOADER=systemd-boot requires INIT_SYSTEM=systemd" "systemd-boot+openrc error"
+assert_ok "accept systemd-boot + openrc + glibc" validate_config
+
+load_config_file "${REPO_DIR}/config/example.conf"
+LIBC="musl"
+INIT_SYSTEM="openrc"
+STAGE3_VARIANT="minimal"
+DESKTOP_ENV="none"
+BOOTLOADER="systemd-boot"
+assert_fail "reject systemd-boot + musl" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "BOOTLOADER=systemd-boot requires LIBC=glibc" "systemd-boot+musl error"
 
 # 6. nvidia + musl must be rejected
 load_config_file "${REPO_DIR}/config/example.conf"
@@ -198,3 +207,54 @@ load_host_config "work" "${REPO_DIR}"
 ZRAM_PERCENT="500"
 assert_fail "reject ZRAM_PERCENT > 200" validate_config
 assert_contains "${VALIDATION_ERRORS[*]}" "Invalid ZRAM_PERCENT" "invalid ZRAM_PERCENT error"
+
+# 16. UKI, Secure Boot & TPM2 validation rules
+load_config_file "${REPO_DIR}/config/example.conf"
+BOOTLOADER="grub"
+ENABLE_UKI="yes"
+assert_fail "reject ENABLE_UKI=yes with BOOTLOADER=grub" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "ENABLE_UKI=yes requires BOOTLOADER=systemd-boot" "UKI requires systemd-boot error"
+
+load_config_file "${REPO_DIR}/config/example.conf"
+BOOTLOADER="systemd-boot"
+ENABLE_UKI="no"
+ENABLE_SECURE_BOOT="yes"
+assert_fail "reject ENABLE_SECURE_BOOT=yes without ENABLE_UKI=yes" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "ENABLE_SECURE_BOOT=yes requires ENABLE_UKI=yes" "SB requires UKI error"
+
+load_config_file "${REPO_DIR}/config/example.conf"
+BOOTLOADER="systemd-boot"
+ENABLE_UKI="yes"
+ENABLE_SECURE_BOOT="yes"
+ENABLE_TPM2_UNLOCK="yes"
+TPM2_PCRS="0+7"
+assert_ok "accept valid UKI + Secure Boot + TPM2 (0+7)" validate_config
+assert_eq "0" "${#VALIDATION_ERRORS[@]}" "UKI+SB+TPM2 has 0 errors"
+
+TPM2_PCRS="99"
+assert_fail "reject out-of-range TPM2_PCRS=99" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Invalid PCR index" "out-of-range PCR error"
+
+TPM2_PCRS="abc"
+assert_fail "reject non-numeric TPM2_PCRS=abc" validate_config
+assert_contains "${VALIDATION_ERRORS[*]}" "Invalid TPM2_PCRS" "non-numeric PCR error"
+
+load_config_file "${REPO_DIR}/config/example.conf"
+ENCRYPT_ROOT="no"
+ENABLE_TPM2_UNLOCK="yes"
+assert_ok "accept ENABLE_TPM2_UNLOCK=yes with ENCRYPT_ROOT=no (with warning)" validate_config
+assert_contains "${VALIDATION_WARNINGS[*]}" "ENABLE_TPM2_UNLOCK=yes has no effect when ENCRYPT_ROOT=no" "TPM2 without encryption warning"
+
+# Host defaults for UKI / Secure Boot / TPM2
+load_host_config "work" "${REPO_DIR}"
+assert_eq "systemd-boot" "${BOOTLOADER}" "work host uses systemd-boot"
+assert_eq "yes" "${ENABLE_UKI}" "work host enables UKI"
+assert_eq "yes" "${ENABLE_SECURE_BOOT}" "work host enables Secure Boot"
+assert_eq "yes" "${ENABLE_TPM2_UNLOCK}" "work host enables TPM2 unlock"
+assert_eq "7" "${TPM2_PCRS}" "work host defaults TPM2_PCRS=7"
+
+load_host_config "desktop" "${REPO_DIR}"
+assert_eq "systemd-boot" "${BOOTLOADER}" "desktop host uses systemd-boot"
+assert_eq "yes" "${ENABLE_UKI}" "desktop host enables UKI"
+assert_eq "yes" "${ENABLE_SECURE_BOOT}" "desktop host enables Secure Boot"
+assert_eq "no" "${ENABLE_TPM2_UNLOCK}" "desktop host disables TPM2 (unencrypted root)"
